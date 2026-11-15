@@ -347,6 +347,92 @@ function useStore() {
   return { data, save, session, syncState };
 }
 
+/* ---------------- Anki via AnkiConnect — per device, desktop Anki only ------
+   AnkiConnect is an Anki add-on that serves a local API on 127.0.0.1:8765
+   while Anki is open. The browser calls it directly, so this only works on
+   the computer running Anki. The on/off switch lives in localStorage, not in
+   the synced data, so a phone never tries to reach a laptop's Anki. */
+const ANKI_KEY = "calibre:anki:v1";
+const ANKI_MARK_KEY = "calibre:anki:marked";
+const ANKI_URL = "http://127.0.0.1:8765";
+const ANKI_DOWN = "Anki injoignable. Ouvre Anki sur cet ordinateur (avec l'add-on AnkiConnect) et autorise cette adresse dans la config de l'add-on.";
+
+async function ankiCall(action, params = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 4000);
+  try {
+    /* no Content-Type header → a "simple" request, so no CORS preflight */
+    const res = await fetch(ANKI_URL, { method: "POST", body: JSON.stringify({ action, version: 6, params }), signal: ctl.signal });
+    const json = await res.json();
+    if (json.error) throw new Error(json.error);
+    return json.result;
+  } finally { clearTimeout(timer); }
+}
+
+/* consecutive days with ≥1 review, ending today (or yesterday if today isn't started) */
+function ankiStreak(byDay) {
+  const m = {};
+  (byDay || []).forEach(([d, n]) => { m[d] = n; });
+  const start = m[todayStr()] > 0 ? 0 : 1;
+  let streak = 0;
+  for (let i = start; i < 400; i++) {
+    if (m[dateStr(Date.now() - i * DAY)] > 0) streak++;
+    else break;
+  }
+  return streak;
+}
+
+function useAnki() {
+  const [cfg, setCfgState] = useState(() => {
+    try { return { on: false, deck: "", ...JSON.parse(localStorage.getItem(ANKI_KEY)) }; } catch { return { on: false, deck: "" }; }
+  });
+  const [state, setState] = useState({ status: "off" }); // off | loading | ok | error
+  const [decks, setDecks] = useState([]);
+
+  const setCfg = useCallback((patch) => {
+    setCfgState((prev) => {
+      const next = { ...prev, ...patch };
+      try { localStorage.setItem(ANKI_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!cfg.on) return;
+    setState((s) => (s.status === "ok" ? s : { status: "loading" }));
+    try {
+      const scope = cfg.deck ? ` deck:"${cfg.deck.replace(/"/g, '\\"')}"` : "";
+      const [due, rated, byDay, names] = await Promise.all([
+        ankiCall("findCards", { query: `is:due${scope}` }),
+        ankiCall("findCards", { query: `rated:1${scope}` }),
+        ankiCall("getNumCardsReviewedByDay"),
+        ankiCall("deckNames"),
+      ]);
+      setDecks([...names].sort());
+      setState({ status: "ok", due: due.length, done: rated.length, streak: ankiStreak(byDay) });
+    } catch (e) {
+      const down = e.name === "AbortError" || e instanceof TypeError;
+      setState({ status: "error", msg: down ? ANKI_DOWN : e.message });
+    }
+  }, [cfg.on, cfg.deck]);
+
+  useEffect(() => {
+    if (!cfg.on) { setState({ status: "off" }); return; }
+    refresh();
+    const id = setInterval(refresh, 60000);
+    const onVis = () => { if (!document.hidden) refresh(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [cfg.on, refresh]);
+
+  return { cfg, setCfg, state, decks, refresh };
+}
+
 /* ---------------- persisted timer (survives refresh) --------------------- */
 function loadTimer() {
   try {
@@ -835,6 +921,7 @@ function YearHeatmap({ habits }) {
 /* ================= App ================= */
 export default function Calibre() {
   const { data, save, session, syncState } = useStore();
+  const anki = useAnki();
   const [tab, setTab] = useState("today");
   const [insightRange, setInsightRange] = useState(7);
   const [planFilter, setPlanFilter] = useState("all"); // all | colle | ds
@@ -1053,6 +1140,29 @@ export default function Calibre() {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = theme === "ciel" ? "#cfe2f1" : "#020d2e";
   }, [S.theme]);
+
+  /* Anki → habit: once the day's queue is finished (nothing due, something
+     reviewed), tick the habit whose name contains "anki". At most once per
+     day, so unticking it by hand sticks. */
+  useEffect(() => {
+    const s = anki.state;
+    if (s.status !== "ok" || !data || s.due !== 0 || s.done === 0) return;
+    const today = todayStr();
+    let marked = null;
+    try { marked = localStorage.getItem(ANKI_MARK_KEY); } catch { /* ignore */ }
+    if (marked === today) return;
+    const h = data.habits.find((x) => /anki/i.test(x.name));
+    if (!h) return;
+    try { localStorage.setItem(ANKI_MARK_KEY, today); } catch { /* ignore */ }
+    if (h.history[today]) return;
+    const history = { ...h.history, [today]: true };
+    save({ ...data, habits: data.habits.map((x) => (x.id === h.id ? { ...x, history, best: Math.max(x.best || 0, calcStreak(history)) } : x)) });
+  }, [anki.state, data, save]);
+
+  function addAnkiHabit() {
+    if (data.habits.some((h) => /anki/i.test(h.name))) return;
+    save({ ...data, habits: [...data.habits, { id: "h" + Date.now(), name: "Anki — cartes du jour", best: 0, history: {} }] });
+  }
 
   function toggleReminders() {
     if (!S.reminders && "Notification" in window && Notification.permission === "default") {
@@ -1569,6 +1679,14 @@ export default function Calibre() {
         .week.now{border-left-color:var(--brass);}
         .week-title{font-size:13px;font-weight:600;color:var(--ivory);}
 
+        /* anki */
+        .anki-row{display:flex;align-items:center;gap:22px;}
+        .anki-big{font-family:'IBM Plex Mono',monospace;font-size:38px;line-height:1;color:var(--brass);}
+        .anki-help{margin-top:14px;}
+        .anki-help summary{cursor:pointer;font-size:12px;color:var(--brass);}
+        .anki-cfg{margin:10px 0;padding:10px 12px;border:1px solid var(--steel);border-radius:8px;background:var(--surface-2);
+          font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--ivory);white-space:pre-wrap;word-break:break-all;user-select:all;}
+
         /* planning */
         .card-sub{font-size:10px;color:var(--slate);margin-top:3px;}
         .agenda-weekhead{display:flex;align-items:baseline;gap:12px;padding-bottom:10px;margin-bottom:2px;
@@ -1695,6 +1813,32 @@ export default function Calibre() {
                   ))}
                   <button className="laction" style={{ padding: "8px 0 0" }} onClick={() => setTab("planning")}>planning complet →</button>
                 </div>
+                {anki.cfg.on && (
+                  <div className="panel">
+                    <h3>Anki</h3>
+                    {anki.state.status === "ok" && (
+                      <div className="anki-row">
+                        <div>
+                          <div className="anki-big">{anki.state.due}</div>
+                          <div className="setsub">à revoir</div>
+                        </div>
+                        <div className="setsub" style={{ lineHeight: 1.6 }}>
+                          {anki.state.due === 0 && anki.state.done > 0
+                            ? <b style={{ color: "var(--jade)" }}>File terminée ✓</b>
+                            : anki.state.due === 0 ? "Rien à revoir pour l'instant" : "Cartes dues aujourd'hui"}
+                          <br />{anki.state.done} révisée{anki.state.done > 1 ? "s" : ""} aujourd'hui · série de {anki.state.streak} j
+                        </div>
+                      </div>
+                    )}
+                    {anki.state.status === "loading" && <div className="setsub">Connexion à Anki…</div>}
+                    {anki.state.status === "error" && (
+                      <>
+                        <div className="setsub" style={{ color: "var(--crimson)" }}>{anki.state.msg}</div>
+                        <button className="laction" style={{ padding: "8px 0 0" }} onClick={anki.refresh}>réessayer</button>
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="panel">
                   <h3>On the docket</h3>
                   {docket.length === 0 && (
@@ -2348,6 +2492,56 @@ export default function Calibre() {
                   {authMsg && <div className="authmsg">{authMsg}</div>}
                 </>
               )}
+            </div>
+
+            <div className="panel">
+              <h3>Anki</h3>
+              <div className="setrow" style={{ paddingTop: 0 }}>
+                <div>
+                  <div className="setlbl">Relier Anki sur cet ordinateur</div>
+                  <div className="setsub">Cartes à revoir, révisions du jour et série sur l'écran Today. Réglage propre à cet appareil — Anki (version ordinateur) doit être ouvert.</div>
+                </div>
+                <button className={`toggle ${anki.cfg.on ? "on" : ""}`} onClick={() => anki.setCfg({ on: !anki.cfg.on })}
+                  role="switch" aria-checked={anki.cfg.on} aria-label="Relier Anki" />
+              </div>
+              {anki.cfg.on && (
+                <>
+                  <div className="setrow">
+                    <div className="setsub" style={{ color: anki.state.status === "error" ? "var(--crimson)" : anki.state.status === "ok" ? "var(--jade)" : undefined }}>
+                      {anki.state.status === "ok" && `Connecté · ${anki.decks.length} paquet${anki.decks.length > 1 ? "s" : ""}`}
+                      {anki.state.status === "loading" && "Connexion…"}
+                      {anki.state.status === "error" && anki.state.msg}
+                    </div>
+                    <button className="quiet" style={{ marginTop: 0 }} onClick={anki.refresh}>Tester la connexion</button>
+                  </div>
+                  {anki.state.status === "ok" && (
+                    <>
+                      <div className="setrow">
+                        <div><div className="setlbl">Paquet suivi</div><div className="setsub">Sous-paquets inclus. La série de jours porte toujours sur tout Anki.</div></div>
+                        <select className="inp" value={anki.cfg.deck} onChange={(e) => anki.setCfg({ deck: e.target.value })} aria-label="Paquet Anki suivi">
+                          <option value="">Tous les paquets</option>
+                          {anki.decks.map((d) => <option key={d} value={d}>{d}</option>)}
+                        </select>
+                      </div>
+                      {!data.habits.some((h) => /anki/i.test(h.name)) && (
+                        <div className="setrow">
+                          <div><div className="setlbl">Habitude « Anki »</div><div className="setsub">Cochée automatiquement quand tu as fini ta file du jour.</div></div>
+                          <button className="quiet" style={{ marginTop: 0 }} onClick={addAnkiHabit}>Créer l'habitude</button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+              <details className="anki-help">
+                <summary>Installation (une seule fois)</summary>
+                <ol className="setsub" style={{ lineHeight: 1.7, paddingLeft: 18, margin: "8px 0 0" }}>
+                  <li>Dans Anki : Outils → Extensions → Obtenir des extensions → code <b className="mono">2055492159</b> (AnkiConnect), puis redémarre Anki.</li>
+                  <li>Outils → Extensions → AnkiConnect → Config : ajoute cette adresse à la liste.</li>
+                </ol>
+                <pre className="anki-cfg">{`"webCorsOriginList": ["http://localhost", "${typeof window !== "undefined" ? window.location.origin : ""}"]`}</pre>
+                <div className="setsub">3. Laisse Anki ouvert, utilise Chrome, Edge ou Firefox. À la première connexion, le navigateur peut demander l'autorisation d'accéder à ton réseau local : accepte.</div>
+              </details>
             </div>
 
             <div className="panel">
