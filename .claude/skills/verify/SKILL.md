@@ -34,9 +34,14 @@ Flows worth driving:
 - Tasks: `#new-task-input`, composer selects by `aria-label` (Priority, Project,
   Estimated sessions). Inline edit via row `edit` button.
 - Deletions show a `.toast` with an Undo button (6 s) — no confirm dialog.
-- Keyboard: `1–6` switch tabs, `Space` winds/pauses timer, `N` jumps to new-task input.
-  Blur any focused input first (press Escape) or shortcuts are ignored.
-- Data persists in localStorage key `calibre:v2`; timer in `calibre:timer:v1`.
+- Keyboard: `1–8` switch tabs in nav order (Today, Programme, Planning, Manifest,
+  Habits, Reserve, Insights, Regulator), `Space` winds/pauses timer, `N` jumps to
+  new-task input. Blur any focused input first (press Escape) or shortcuts are ignored.
+- Data persists in localStorage key `calibre:v2`; timer in `calibre:timer:v1`. A
+  partial object such as `{ settings: { theme: "ciel" } }` is enough to seed it —
+  `migrate()` fills every other field from defaults.
+- Date-dependent features (Planning, Programme phases, reminders): freeze the clock
+  before `goto` with `await page.clock.install({ time: new Date("2026-11-15T12:00:00") })`.
 
 ## Gotchas
 

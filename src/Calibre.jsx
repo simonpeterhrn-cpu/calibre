@@ -389,6 +389,7 @@ const fmtDue = (ds) => {
 const NAV = [
   { id: "today", label: "Today", icon: "◎" },
   { id: "program", label: "Programme", icon: "✦" },
+  { id: "planning", label: "Planning", icon: "▦" },
   { id: "tasks", label: "Manifest", icon: "≣" },
   { id: "habits", label: "Habits", icon: "⊙" },
   { id: "reserve", label: "Reserve", icon: "◐" },
@@ -544,6 +545,139 @@ const PROGRAM = [
     ],
   },
 ];
+
+/* ====== COLLOSCOPE & DS — Sup MPSI 2, Janson de Sailly, 2026/27 ======
+   Transcribed from the printed colloscope (semestre 1, group 2) and the
+   annotated DS calendar. Static school data: not edited in-app, not synced.
+   Khôlles are stored as (week, weekday) exactly as in the colloscope and
+   the calendar date is computed, so a misread date can't slip in. */
+const COLLE_GROUP = 2;
+/* Monday of colloscope weeks 1…16 (weeks 6 and 13 follow the Toussaint /
+   Christmas breaks, hence the gaps). */
+const COLLE_WEEKS = [
+  "2026-09-14", "2026-09-21", "2026-09-28", "2026-10-05", "2026-10-12", "2026-11-02", "2026-11-09", "2026-11-16",
+  "2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14", "2027-01-04", "2027-01-11", "2027-01-18", "2027-01-25",
+];
+/* [subject, colloscope week, weekday (1 = Monday … 5 = Friday), time, colleur, room, room read uncertainly?] */
+const COLLES_RAW = [
+  ["maths", 1, 4, "18:00", "M. Jansonnie", "P010"],
+  ["maths", 2, 4, "17:00", "M. Dat", "P102"],
+  ["maths", 3, 4, "18:00", "M. Devulder", "L06"],
+  ["maths", 4, 1, "17:00", "Mme Lambert", "L013"],
+  ["maths", 5, 4, "17:00", "Mme Michot", "L001"],
+  ["maths", 6, 1, "18:00", "M. Pasquignon", "L017"],
+  ["maths", 7, 4, "18:00", "Mme Saint-André", "L010"],
+  ["maths", 8, 3, "18:00", "M. Millet", "L025"],
+  ["maths", 9, 4, "17:00", "M. Jansonnie", "P010"],
+  ["maths", 10, 4, "18:00", "M. Dat", "P102"],
+  ["maths", 11, 4, "17:00", "M. Cavezian", "P08105", true],
+  ["maths", 12, 1, "18:00", "Mme Lambert", "L013"],
+  ["maths", 13, 4, "18:00", "Mme Michot", "L001"],
+  ["maths", 14, 3, "18:00", "M. Pasquignon", "P101"],
+  ["maths", 15, 4, "17:00", "Mme Saint-André", "L010"],
+  ["maths", 16, 3, "17:00", "M. Millet", "L025"],
+  ["physique", 2, 3, "18:00", "M. Maindon", "L216 B"],
+  ["physique", 4, 4, "18:00", "M. Labousse", "L116"],
+  ["physique", 6, 2, "18:00", "Mme Passicos", "L216 G"],
+  ["physique", 8, 1, "17:00", "M. Vouillot", "L216 F"],
+  ["physique", 10, 3, "17:00", "M. Maindon", "L216 B"],
+  ["physique", 12, 4, "17:00", "M. Labousse", "L116"],
+  ["physique", 14, 2, "17:00", "Mme Passicos", "L216 G"],
+  ["physique", 16, 1, "18:00", "M. Vouillot", "L216"],
+  ["anglais", 1, 3, "17:00", "M. Wood", "I11"],
+  ["anglais", 3, 2, "17:00", "Mme Delion", "L209"],
+  ["anglais", 5, 3, "17:00", "M. Uzan-Lévy", "L2?3", true],
+  ["anglais", 7, 3, "17:00", "M. Habran", "I07"],
+  ["anglais", 9, 3, "18:00", "M. Wood", "I11"],
+  ["anglais", 11, 3, "17:00", "Mme Delion", "L038"],
+  ["anglais", 13, 3, "17:00", "Mme Dumoulin", "L2211", true],
+  ["anglais", 15, 3, "18:00", "M. Habran", "I07"],
+];
+/* Highlighted days of the DS calendar: [date, subject, label].
+   Maths DS are the pink Fridays (the calendar prints "M#" on the Saturday
+   after them). No exam times are given on the calendar, so none are shown. */
+const DS_RAW = [
+  ["2026-09-25", "maths", "DS Maths n°1"],
+  ["2026-10-03", "physique", "DS Physique n°1"],
+  ["2026-10-15", "si", "Info"],
+  ["2026-10-16", "maths", "DS Maths n°2"],
+  ["2026-11-07", "physique", "DS Physique n°2"],
+  ["2026-11-14", "si", "DS SI"],
+  ["2026-11-20", "maths", "DS Maths n°3"],
+  ["2026-11-28", "francais", "DS Français"],
+  ["2026-12-05", "physique", "DS Physique n°3"],
+  ["2026-12-11", "maths", "DS Maths n°4"],
+  ["2027-01-09", "si", "DS SI"],
+  ["2027-01-16", "physique", "DS Physique n°4"],
+  ["2027-01-22", "maths", "DS Maths n°5"],
+  ["2027-01-26", "anglais", "LV1"],
+  ["2027-02-06", "physique", "DS Physique n°5"],
+  ["2027-02-26", "maths", "DS Maths n°6"],
+  ["2027-03-06", "anglais", "LV1"],
+  ["2027-03-13", "physique", "DS Physique n°6"],
+  ["2027-03-20", "si", "DS SI / Info"],
+  ["2027-03-26", "maths", "DS Maths n°7"],
+  ["2027-04-03", "francais", "DS Français"],
+  ["2027-04-24", "physique", "DS Physique n°7"],
+  ["2027-05-03", "autre", "Jour marqué — à préciser"],
+  ["2027-05-14", "maths", "DS Maths n°8"],
+  ["2027-05-22", "si", "DS SI / Info"],
+  ["2027-05-28", "francais", "DS Français"],
+  ["2027-05-29", "physique", "DS Physique n°8"],
+  ["2027-06-04", "maths", "DS Maths n°9"],
+  ["2027-06-12", "physique", "DS Physique n°9"],
+];
+const SUBJECTS = {
+  maths: { label: "Maths", color: "var(--brass)" },
+  physique: { label: "Physique", color: "#a98bff" },
+  anglais: { label: "Anglais", color: "#e8a93a" },
+  francais: { label: "Français", color: "var(--jade)" },
+  si: { label: "SI / Info", color: "#5f8fe8" },
+  autre: { label: "À préciser", color: "var(--slate)" },
+};
+const COLLE_TITLE = { maths: "Khôlle de maths", physique: "Khôlle de physique", anglais: "Khôlle d'anglais" };
+
+const addDaysStr = (ds, n) => {
+  const [y, m, d] = ds.split("-").map(Number);
+  return dateStr(new Date(y, m - 1, d + n, 12).getTime());
+};
+const mondayOf = (ds) => {
+  const [y, m, d] = ds.split("-").map(Number);
+  return addDaysStr(ds, -((new Date(y, m - 1, d).getDay() + 6) % 7));
+};
+const dayDiff = (a, b) => {
+  const [ay, am, ad] = a.split("-").map(Number), [by, bm, bd] = b.split("-").map(Number);
+  return Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / DAY);
+};
+const frDay = (ds) => {
+  const [y, m, d] = ds.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return {
+    wd: dt.toLocaleDateString("fr-FR", { weekday: "short" }).replace(".", ""),
+    day: d,
+    mon: dt.toLocaleDateString("fr-FR", { month: "short" }).replace(".", ""),
+    long: dt.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }),
+  };
+};
+const frTime = (hm) => (hm.endsWith(":00") ? hm.slice(0, 2).replace(/^0/, "") + "h" : hm.replace(":", "h"));
+/* "Aujourd'hui" / "Demain" / "ven. 20 nov" */
+const relDayLabel = (ds, today) => {
+  const n = dayDiff(ds, today);
+  if (n === 0) return "Aujourd'hui";
+  if (n === 1) return "Demain";
+  const f = frDay(ds);
+  return `${f.wd} ${f.day} ${f.mon}`;
+};
+const evTitle = (e) => (e.kind === "colle" ? COLLE_TITLE[e.subj] : e.label);
+
+/* every khôlle + DS in date order (a DS has no time, so it sorts before
+   the evening khôlle of the same day) */
+const AGENDA = [
+  ...COLLES_RAW.map(([subj, wk, wd, time, who, room, q], i) => ({
+    id: `k${i}`, kind: "colle", subj, date: addDaysStr(COLLE_WEEKS[wk - 1], wd - 1), time, who, room, q: !!q, wk,
+  })),
+  ...DS_RAW.map(([date, subj, label], i) => ({ id: `d${i}`, kind: "ds", subj, date, label })),
+].sort((a, b) => (a.date + (a.time || "00:00")).localeCompare(b.date + (b.time || "00:00")));
 
 /* ======================= DIAL ======================= */
 /* Composition borrowed from minimalist pairing dials (Wove): a large
@@ -703,6 +837,8 @@ export default function Calibre() {
   const { data, save, session, syncState } = useStore();
   const [tab, setTab] = useState("today");
   const [insightRange, setInsightRange] = useState(7);
+  const [planFilter, setPlanFilter] = useState("all"); // all | colle | ds
+  const [showPast, setShowPast] = useState(false);
 
   /* ---------------- timer: timestamp-based, throttle-proof --------------- */
   const [timer, setTimer] = useState(loadTimer);
@@ -847,7 +983,7 @@ export default function Calibre() {
       if (e.key === " ") {
         e.preventDefault();
         toggleTimer();
-      } else if (e.key >= "1" && e.key <= "7") {
+      } else if (e.key >= "1" && e.key <= "8") {
         setTab(NAV[+e.key - 1].id);
       } else if (e.key === "n" || e.key === "N") {
         e.preventDefault();
@@ -1181,6 +1317,33 @@ export default function Calibre() {
     || null;
   const daysToEcrits = Math.max(0, Math.ceil((new Date(ECRITS_2028 + "T09:00:00") - Date.now()) / DAY));
 
+  /* planning: khôlles + DS. A khôlle earlier today counts as done; a DS has
+     no time on the calendar, so it stays "upcoming" for its whole day. */
+  const nowD = new Date();
+  const nowHM = `${String(nowD.getHours()).padStart(2, "0")}:${String(nowD.getMinutes()).padStart(2, "0")}`;
+  const evPast = (e) => e.date < t || (e.date === t && e.kind === "colle" && e.time <= nowHM);
+  const upcoming = AGENDA.filter((e) => !evPast(e));
+  const nextColle = upcoming.find((e) => e.kind === "colle") || null;
+  const nextDS = upcoming.find((e) => e.kind === "ds") || null;
+  const totalColles = AGENDA.filter((e) => e.kind === "colle").length;
+  const totalDS = AGENDA.filter((e) => e.kind === "ds").length;
+  const collesDone = totalColles - upcoming.filter((e) => e.kind === "colle").length;
+  const dsDone = totalDS - upcoming.filter((e) => e.kind === "ds").length;
+  const planList = AGENDA.filter((e) => (planFilter === "all" || e.kind === planFilter) && (showPast || !evPast(e)));
+  const planPastCount = AGENDA.filter((e) => (planFilter === "all" || e.kind === planFilter) && evPast(e)).length;
+  const planWeeks = [];
+  planList.forEach((e) => {
+    const mon = mondayOf(e.date);
+    let w = planWeeks[planWeeks.length - 1];
+    if (!w || w.mon !== mon) { w = { mon, days: [] }; planWeeks.push(w); }
+    let d = w.days[w.days.length - 1];
+    if (!d || d.date !== e.date) { d = { date: e.date, events: [] }; w.days.push(d); }
+    d.events.push(e);
+  });
+  const evMeta = (e) => e.kind === "colle"
+    ? `${frTime(e.time)} · ${e.who} · salle ${e.room}${e.q ? " ?" : ""}`
+    : e.subj === "autre" ? "Jour surligné sur le calendrier, sans libellé" : `Devoir surveillé · ${SUBJECTS[e.subj].label}`;
+
   const SYNC = {
     local: { color: "var(--slate)", label: "Local only — data stays in this browser" },
     syncing: { color: "var(--brass)", label: "Syncing…" },
@@ -1406,6 +1569,27 @@ export default function Calibre() {
         .week.now{border-left-color:var(--brass);}
         .week-title{font-size:13px;font-weight:600;color:var(--ivory);}
 
+        /* planning */
+        .card-sub{font-size:10px;color:var(--slate);margin-top:3px;}
+        .agenda-weekhead{display:flex;align-items:baseline;gap:12px;padding-bottom:10px;margin-bottom:2px;
+          border-bottom:1px solid var(--steel);font-family:'IBM Plex Mono',monospace;font-size:11px;
+          letter-spacing:.1em;text-transform:uppercase;color:var(--slate);}
+        .agenda-weekhead .wk{margin-left:auto;font-size:10px;}
+        .agenda-day{display:grid;grid-template-columns:62px minmax(0,1fr);gap:16px;padding:13px 0;
+          border-bottom:1px solid var(--row-line);}
+        .agenda-day:last-child{border-bottom:none;padding-bottom:2px;}
+        .agenda-date{display:flex;flex-direction:column;align-items:center;justify-content:center;
+          line-height:1.15;padding:7px 0;border-radius:10px;background:var(--tint-a);align-self:start;}
+        .agenda-wd{font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--slate);}
+        .agenda-dn{font-family:'IBM Plex Mono',monospace;font-size:24px;color:var(--ivory);}
+        .agenda-mo{font-size:10px;color:var(--slate);}
+        .agenda-day.today .agenda-date{background:var(--brass);}
+        .agenda-day.today .agenda-wd,.agenda-day.today .agenda-dn,.agenda-day.today .agenda-mo{color:var(--on-accent);}
+        .agenda-evs{display:flex;flex-direction:column;gap:12px;justify-content:center;}
+        .agenda-ev{display:flex;align-items:center;gap:12px;}
+        .agenda-ev .llabel{font-size:14px;}
+        .agenda-ev.past,.agenda-day.past .agenda-date{opacity:.5;}
+
         /* today */
         .today-grid{display:grid;grid-template-columns:minmax(340px,1.15fr) minmax(0,1fr);gap:32px;align-items:start;}
         .today-side .panel{margin-bottom:14px;}
@@ -1436,8 +1620,9 @@ export default function Calibre() {
             border-right:none;border-top:1px solid var(--steel);z-index:20;gap:0;}
           .logo{display:none;}
           .syncdot{display:none;}
-          .navbtn{width:auto;flex:1;padding:7px 0;font-size:10px;gap:3px;}
+          .navbtn{width:auto;flex:1;min-width:0;padding:7px 0;font-size:9.5px;letter-spacing:0;gap:3px;}
           .navbtn .ic{font-size:17px;}
+          .agenda-day{grid-template-columns:52px minmax(0,1fr);gap:12px;}
           .main{padding:22px 16px 100px;max-height:none;}
           .h1{font-size:23px;}
           .comp{width:calc(50% - 9px);}
@@ -1493,6 +1678,22 @@ export default function Calibre() {
                   ) : (
                     <div className="setsub">Phase bouclée ✦ — <button className="laction" style={{ padding: 0 }} onClick={() => setTab("program")}>voir la suite</button></div>
                   )}
+                </div>
+                <div className="panel">
+                  <h3>À venir</h3>
+                  {upcoming.length === 0 && <div className="setsub">Plus rien de prévu au planning.</div>}
+                  {upcoming.slice(0, 4).map((e) => (
+                    <div className="drow" key={e.id}>
+                      <span className="pdot" style={{ background: SUBJECTS[e.subj].color }} aria-hidden="true" />
+                      <div className="lbody">
+                        <div className="llabel" style={{ fontSize: 13 }}>{evTitle(e)}</div>
+                        <div className="setsub" style={{ marginTop: 1 }}>
+                          {relDayLabel(e.date, t)}{e.kind === "colle" ? ` · ${evMeta(e)}` : dayDiff(e.date, t) > 1 ? ` · dans ${dayDiff(e.date, t)} j` : ""}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  <button className="laction" style={{ padding: "8px 0 0" }} onClick={() => setTab("planning")}>planning complet →</button>
                 </div>
                 <div className="panel">
                   <h3>On the docket</h3>
@@ -1558,6 +1759,99 @@ export default function Calibre() {
                 </div>
               </div>
             </div>
+          </>
+        )}
+
+        {/* PLANNING */}
+        {tab === "planning" && (
+          <>
+            <h1 className="h1">Planning</h1>
+            <p className="sub">Sup MPSI 2 · Janson de Sailly · 2026/27 — groupe {COLLE_GROUP}. Khôlles du semestre 1 et devoirs surveillés de l'année.</p>
+
+            <div className="cards" style={{ maxWidth: 940 }}>
+              <div className="card">
+                <div className="cn" style={{ fontSize: 20, lineHeight: 1.25, paddingTop: 3 }}>{nextColle ? relDayLabel(nextColle.date, t) : "—"}</div>
+                <div className="cl">PROCHAINE KHÔLLE</div>
+                {nextColle && <div className="card-sub">{SUBJECTS[nextColle.subj].label} · {frTime(nextColle.time)}</div>}
+              </div>
+              <div className="card">
+                <div className="cn" style={{ fontSize: 20, lineHeight: 1.25, paddingTop: 3 }}>{nextDS ? relDayLabel(nextDS.date, t) : "—"}</div>
+                <div className="cl">PROCHAIN DS</div>
+                {nextDS && <div className="card-sub">{nextDS.label}</div>}
+              </div>
+              <div className="card">
+                <div className="cn">{collesDone}<span style={{ fontSize: 15, color: "var(--slate)" }}> / {totalColles}</span></div>
+                <div className="cl">KHÔLLES FAITES</div>
+                <div className="card-sub">semestre 1</div>
+              </div>
+              <div className="card">
+                <div className="cn">{dsDone}<span style={{ fontSize: 15, color: "var(--slate)" }}> / {totalDS}</span></div>
+                <div className="cl">DS PASSÉS</div>
+                <div className="card-sub">sur l'année</div>
+              </div>
+            </div>
+
+            <div className="toolbar" role="group" aria-label="Filtrer le planning">
+              {[["all", "Tout"], ["colle", "Khôlles"], ["ds", "Devoirs surveillés"]].map(([k, lbl]) => (
+                <button key={k} className={`chip ${planFilter === k ? "on" : ""}`} onClick={() => setPlanFilter(k)} aria-pressed={planFilter === k}>{lbl}</button>
+              ))}
+              {planPastCount > 0 && (
+                <button className="chip" style={{ marginLeft: "auto" }} onClick={() => setShowPast(!showPast)} aria-pressed={showPast}>
+                  {showPast ? "Masquer le passé" : `Voir le passé (${planPastCount})`}
+                </button>
+              )}
+            </div>
+
+            {planWeeks.length === 0 && <div className="panel"><div className="empty" style={{ padding: "14px 0" }}>Rien de prévu dans cette vue.</div></div>}
+            {planWeeks.map((w) => {
+              const wkNo = COLLE_WEEKS.indexOf(w.mon) + 1;
+              return (
+                <div className="panel agenda-week" key={w.mon}>
+                  <div className="agenda-weekhead">
+                    <span>Semaine du {frDay(w.mon).long}</span>
+                    {wkNo > 0 && <span className="wk">colloscope S{wkNo}</span>}
+                  </div>
+                  {w.days.map((d) => {
+                    const f = frDay(d.date);
+                    const isToday = d.date === t;
+                    const allPast = d.events.every(evPast);
+                    return (
+                      <div className={`agenda-day ${isToday ? "today" : ""} ${allPast ? "past" : ""}`} key={d.date} data-date={d.date}>
+                        <div className="agenda-date" aria-label={`${f.wd} ${f.long}`}>
+                          <span className="agenda-wd">{f.wd}</span>
+                          <span className="agenda-dn">{f.day}</span>
+                          <span className="agenda-mo">{f.mon}</span>
+                        </div>
+                        <div className="agenda-evs">
+                          {d.events.map((e) => {
+                            const past = evPast(e);
+                            const n = dayDiff(e.date, t);
+                            return (
+                              <div className={`agenda-ev ${past ? "past" : ""}`} key={e.id}>
+                                <span className="pdot" style={{ background: SUBJECTS[e.subj].color, width: 10, height: 10 }} aria-hidden="true" />
+                                <div className="lbody">
+                                  <div className="llabel">{evTitle(e)}</div>
+                                  <div className="setsub" style={{ marginTop: 2 }}
+                                    title={e.q ? "Salle lue dans une écriture manuscrite — à vérifier sur le colloscope" : undefined}>{evMeta(e)}</div>
+                                </div>
+                                {isToday && !past && <span className="phase-chip current">AUJOURD'HUI</span>}
+                                {!isToday && !past && n <= 14 && <span className="esttag">{n === 1 ? "demain" : `dans ${n} j`}</span>}
+                                {past && <span className="esttag">passé</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+            {planFilter !== "ds" && (
+              <p className="setsub" style={{ marginTop: 4 }}>
+                Le colloscope du semestre 2 n'est pas encore dans l'app — il sera à ajouter dès réception. Les salles suivies d'un « ? » sont lues dans une écriture manuscrite : à vérifier.
+              </p>
+            )}
           </>
         )}
 
@@ -2095,7 +2389,7 @@ export default function Calibre() {
             <div className="panel">
               <h3>Shortcuts</h3>
               <div className="setsub">
-                <span className="kbd">Space</span> wind / pause · <span className="kbd">1–7</span> switch tabs · <span className="kbd">N</span> new entry
+                <span className="kbd">Space</span> wind / pause · <span className="kbd">1–8</span> switch tabs · <span className="kbd">N</span> new entry
               </div>
             </div>
 
