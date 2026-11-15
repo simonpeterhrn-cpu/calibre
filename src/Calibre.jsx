@@ -355,7 +355,7 @@ function useStore() {
 const ANKI_KEY = "calibre:anki:v1";
 const ANKI_MARK_KEY = "calibre:anki:marked";
 const ANKI_URL = "http://127.0.0.1:8765";
-const ANKI_DOWN = "Anki injoignable. Ouvre Anki sur cet ordinateur (avec l'add-on AnkiConnect) et autorise cette adresse dans la config de l'add-on.";
+const ANKI_DOWN = "Anki injoignable. Vérifie que Anki (ordinateur) est ouvert avec AnkiConnect, que l'adresse de Calibre figure dans la config de l'add-on, et que le navigateur autorise l'accès au réseau local pour ce site (icône à gauche de l'adresse → Paramètres du site).";
 
 async function ankiCall(action, params = {}) {
   const ctl = new AbortController();
