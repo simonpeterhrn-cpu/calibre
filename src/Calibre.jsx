@@ -32,7 +32,7 @@ const DAY = 86400000;
 const dateStr = (ms) => new Date(ms).toLocaleDateString("sv-SE");
 const todayStr = () => dateStr(Date.now());
 
-const DEFAULT_SETTINGS = { work: 25, break: 5, longBreak: 15, cycles: 4, sound: true, targetBed: "23:00", targetWake: "07:00", reminders: false, theme: "nuit" };
+const DEFAULT_SETTINGS = { work: 25, break: 5, longBreak: 15, cycles: 4, sound: true, autoBreak: true, autoWork: false, targetBed: "23:00", targetWake: "07:00", reminders: false, theme: "nuit" };
 
 /* palette for user-defined projects — hues that sit well on the deep blue */
 const PROJECT_COLORS = ["#56e1e8", "#4ecdc4", "#ff6b6b", "#ffc46b", "#b98bff", "#6b9bff"];
@@ -461,6 +461,35 @@ function loadTimer() {
     if (t && typeof t === "object") return { mode: "work", running: false, endAt: null, remaining: null, cycle: 0, ...t };
   } catch { /* ignore */ }
   return { mode: "work", running: false, endAt: null, remaining: null, cycle: 0 };
+}
+
+/* What comes after a work session that ended at `endedAt` (ms). The rest is
+   dated from the moment the session really ended, not from when the tab
+   noticed — a background tab can notice minutes late. If the rest has already
+   gone by (you were away), skip straight to the next session. */
+function afterWork(S, endedAt, nextCycle) {
+  const isLong = nextCycle % S.cycles === 0;
+  const restMode = isLong ? "long" : "break";
+  const idle = { running: false, endAt: null, remaining: null, cycle: nextCycle };
+  if (!S.autoBreak) return { mode: restMode, ...idle };
+  const restEnd = endedAt + (isLong ? S.longBreak : S.break) * 60000;
+  if (restEnd > Date.now()) return { mode: restMode, running: true, endAt: restEnd, remaining: null, cycle: nextCycle };
+  const workEnd = restEnd + S.work * 60000;
+  if (S.autoWork && workEnd > Date.now()) return { mode: "work", running: true, endAt: workEnd, remaining: null, cycle: nextCycle };
+  return { mode: "work", ...idle };
+}
+function afterRest(S, endedAt, cycle) {
+  const workEnd = endedAt + S.work * 60000;
+  if (S.autoWork && workEnd > Date.now()) return { mode: "work", running: true, endAt: workEnd, remaining: null, cycle };
+  return { mode: "work", running: false, endAt: null, remaining: null, cycle };
+}
+
+/* Focus time that wasn't a full countdown: a session stopped early, or time
+   added by hand afterwards. Counts toward minutes, not toward "sessions". */
+function withFocusTime(d, minutes, { date = todayStr(), taskId = null, partial = false, manual = false } = {}) {
+  const task = d.tasks.find((x) => x.id === taskId);
+  const sess = { date, mode: "work", minutes, taskId, project: task?.project || null, ...(partial ? { partial: true } : {}), ...(manual ? { manual: true } : {}) };
+  return { ...d, focusMinutesTotal: d.focusMinutesTotal + minutes, sessions: [...d.sessions, sess] };
 }
 
 /* one shared AudioContext, created lazily on first user-triggered chime */
@@ -1051,17 +1080,18 @@ export default function Calibre() {
   }, [timer.running, secondsLeft]);
 
   const completeSession = useCallback(() => {
+    const endedAt = timer.endAt || Date.now(); // the planned end — a background tab may notice late
     if (S.sound) chime();
     if (document.hidden && "Notification" in window && Notification.permission === "granted") {
       try {
         new Notification(timer.mode === "work" ? "Session complete" : "Rest over", {
-          body: timer.mode === "work" ? "Time for a rest." : "Back to work.",
+          body: timer.mode === "work"
+            ? (S.autoBreak ? "Your rest has started." : "Time for a rest.")
+            : (S.autoWork ? "Your next session has started." : "Back to work."),
         });
       } catch { /* ignore */ }
     }
     if (timer.mode === "work") {
-      const nextCycle = timer.cycle + 1;
-      const isLong = nextCycle % S.cycles === 0;
       if (data) {
         const task = data.tasks.find((x) => x.id === activeTask);
         const sess = { date: todayStr(), mode: "work", minutes: S.work, taskId: activeTask, project: task?.project || null };
@@ -1072,11 +1102,11 @@ export default function Calibre() {
           sessions: [...data.sessions, sess],
         });
       }
-      setTimer((t) => ({ ...t, mode: isLong ? "long" : "break", running: false, endAt: null, remaining: null, cycle: nextCycle }));
+      setTimer((t) => ({ ...t, ...afterWork(S, endedAt, timer.cycle + 1) }));
     } else {
-      setTimer((t) => ({ ...t, mode: "work", running: false, endAt: null, remaining: null }));
+      setTimer((t) => ({ ...t, ...afterRest(S, endedAt, t.cycle) }));
     }
-  }, [data, save, timer.mode, timer.cycle, S, activeTask]);
+  }, [data, save, timer.mode, timer.cycle, timer.endAt, S, activeTask]);
 
   /* completion detection lives in an effect, not inside a state updater —
      safe under StrictMode's double-invocation, guarded against firing twice */
@@ -1098,15 +1128,51 @@ export default function Calibre() {
       setTimer((t) => ({ ...t, running: true, endAt: Date.now() + secondsLeft * 1000, remaining: null }));
     }
   }, [timer.running, secondsLeft]);
-  function resetTimer() { setTimer((t) => ({ ...t, running: false, endAt: null, remaining: null })); }
+  /* minutes of the current work session already done (running or paused) */
+  const elapsedMin = () => (timer.mode === "work" ? Math.floor((total - secondsLeft) / 60) : 0);
+  /* Stopping early used to throw the time away. Now whatever you did is kept
+     (undo is offered, e.g. if you let the timer run while away). */
+  function savePartial() {
+    const m = elapsedMin();
+    if (m < 1) return;
+    showUndo(`Saved ${m} min of focus`, data);
+    save(withFocusTime(data, m, { taskId: activeTask, partial: true }));
+  }
+  function resetTimer() {
+    savePartial();
+    setTimer((t) => ({ ...t, running: false, endAt: null, remaining: null }));
+  }
   function skip() {
+    const endedAt = Date.now();
     if (timer.mode === "work") {
-      const nextCycle = timer.cycle + 1;
-      const long = nextCycle % S.cycles === 0;
-      setTimer((t) => ({ ...t, mode: long ? "long" : "break", running: false, endAt: null, remaining: null, cycle: nextCycle }));
+      savePartial();
+      setTimer((t) => ({ ...t, ...afterWork(S, endedAt, timer.cycle + 1) }));
     } else {
-      setTimer((t) => ({ ...t, mode: "work", running: false, endAt: null, remaining: null }));
+      setTimer((t) => ({ ...t, ...afterRest(S, endedAt, t.cycle) }));
     }
+  }
+  /* "I started N minutes ago": start the session with that much already elapsed */
+  function startBackdated(min) {
+    if (timer.mode !== "work" || timer.running || timer.remaining != null) return;
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+    const secs = Math.max(1, total - min * 60);
+    setTimer((t) => ({ ...t, running: true, endAt: Date.now() + secs * 1000, remaining: null }));
+  }
+
+  /* "I worked but forgot the timer": add the time afterwards */
+  const [addOpen, setAddOpen] = useState(false);
+  const [addMin, setAddMin] = useState("");
+  const [addDate, setAddDate] = useState("");
+  const [addTaskId, setAddTaskId] = useState("");
+  function addTime() {
+    const m = parseInt(addMin, 10);
+    const date = addDate || todayStr();
+    if (!(m >= 1 && m <= 600) || date > todayStr()) return;
+    showUndo(`Added ${m} min of focus`, data);
+    save(withFocusTime(data, m, { date, taskId: addTaskId || null, manual: true }));
+    setAddMin(""); setAddDate(""); setAddOpen(false);
   }
 
   /* ---------- task form ---------- */
@@ -1553,10 +1619,15 @@ export default function Calibre() {
     return { series, avgSleep, avgMins, consistency, projectRows, corr: { r, n: pairs.length, pairs } };
   }, [data, insightRange]);
 
-  /* completed focus sessions per task — drives the est-progress tag */
+  /* focus done per task, in pomodoros (work-length units) — drives the
+     est-progress tag. Counting minutes rather than sessions lets time that
+     was stopped early or added by hand count fairly. */
   const sessCount = useMemo(() => {
+    const mins = {};
+    data?.sessions.forEach((s) => { if (s.taskId) mins[s.taskId] = (mins[s.taskId] || 0) + s.minutes; });
+    const unit = data?.settings.work || 25;
     const m = {};
-    data?.sessions.forEach((s) => { if (s.taskId) m[s.taskId] = (m[s.taskId] || 0) + 1; });
+    for (const [id, v] of Object.entries(mins)) m[id] = Math.round(v / unit);
     return m;
   }, [data]);
 
@@ -2056,6 +2127,13 @@ export default function Calibre() {
         .week.now{border-left-color:var(--brass);}
         .week-title{font-size:13px;font-weight:600;color:var(--ivory);}
 
+        /* timer helpers */
+        .late-row{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:16px;}
+        .forgot{margin-top:18px;text-align:center;}
+        .forgot .laction b{color:var(--brass);font-weight:600;}
+        .addtime{max-width:560px;margin:0 auto;text-align:left;background:var(--surface);box-shadow:var(--shadow);
+          border:1px solid var(--steel);border-radius:11px;padding:14px 16px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);}
+
         /* anki */
         .anki-row{display:flex;align-items:center;gap:22px;}
         .anki-big{font-family:'IBM Plex Mono',monospace;font-size:38px;line-height:1;color:var(--brass);}
@@ -2148,6 +2226,14 @@ export default function Calibre() {
                   cycle={timer.cycle} cycles={S.cycles}
                   taskLabel={data.tasks.find((x) => x.id === activeTask)?.label || null}
                   onToggle={toggleTimer} onReset={resetTimer} onSkip={skip} />
+                {timer.mode === "work" && !timer.running && timer.remaining == null && (
+                  <div className="late-row" role="group" aria-label="Already working? Start the timer backdated">
+                    <span className="setsub">Already working?</span>
+                    {[5, 10, 15, 30, 45].filter((m) => m * 60 < total).map((m) => (
+                      <button key={m} className="chip" onClick={() => startBackdated(m)}>{m} min ago</button>
+                    ))}
+                  </div>
+                )}
                 <div className="focus-task">
                   {activeTask
                     ? <>Winding on <b>{data.tasks.find((x) => x.id === activeTask)?.label || "—"}</b> · <button className="laction" onClick={() => setActiveTask(null)}>clear</button></>
@@ -2157,6 +2243,34 @@ export default function Calibre() {
                   <div className="stat"><div className="num">{stats.todayMins}</div><div className="lbl">MIN TODAY</div></div>
                   <div className="stat"><div className="num">{data.completedSessions}</div><div className="lbl">SESSIONS</div></div>
                   <div className="stat"><div className="num">{Math.round(data.focusMinutesTotal / 60)}h</div><div className="lbl">ALL-TIME</div></div>
+                </div>
+                <div className="forgot">
+                  {!addOpen ? (
+                    <button className="laction" onClick={() => { setAddOpen(true); setAddTaskId(activeTask || ""); }}>
+                      Worked without the timer? <b>＋ Add time</b>
+                    </button>
+                  ) : (
+                    <div className="addtime">
+                      <div className="setsub" style={{ marginBottom: 8 }}>How long did you work?</div>
+                      <div className="toolbar" role="group" aria-label="Quick durations" style={{ marginBottom: 10 }}>
+                        {[15, 25, 45, 60, 90].map((m) => (
+                          <button key={m} className={`chip ${addMin === String(m) ? "on" : ""}`} onClick={() => setAddMin(String(m))}
+                            aria-pressed={addMin === String(m)}>{m} min</button>
+                        ))}
+                      </div>
+                      <div className="composer" style={{ marginTop: 0 }}>
+                        <input className="inp" type="number" min="1" max="600" style={{ width: 100 }} placeholder="minutes" aria-label="Minutes worked"
+                          value={addMin} onChange={(e) => setAddMin(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTime()} />
+                        <select className="inp" style={{ maxWidth: 210 }} value={addTaskId} onChange={(e) => setAddTaskId(e.target.value)} aria-label="Task">
+                          <option value="">No task</option>
+                          {data.tasks.filter((x) => !x.done).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                        </select>
+                        <input type="date" className="inp" max={t} value={addDate || t} onChange={(e) => setAddDate(e.target.value)} aria-label="Day worked" />
+                        <button className="addbtn" disabled={!(parseInt(addMin, 10) >= 1)} onClick={addTime}>Add</button>
+                        <button className="laction" onClick={() => setAddOpen(false)}>cancel</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="today-side">
@@ -2869,6 +2983,16 @@ export default function Calibre() {
                 <div><div className="setlbl">Chime on completion</div><div className="setsub">Soft three-note signal</div></div>
                 <button className={`toggle ${S.sound ? "on" : ""}`} onClick={() => setS({ sound: !S.sound })}
                   role="switch" aria-checked={S.sound} aria-label="Chime on completion" />
+              </div>
+              <div className="setrow">
+                <div><div className="setlbl">Auto-start rests</div><div className="setsub">The rest begins by itself the moment a session ends — nothing to press.</div></div>
+                <button className={`toggle ${S.autoBreak ? "on" : ""}`} onClick={() => setS({ autoBreak: !S.autoBreak })}
+                  role="switch" aria-checked={S.autoBreak} aria-label="Auto-start rests" />
+              </div>
+              <div className="setrow">
+                <div><div className="setlbl">Auto-start next session</div><div className="setsub">…and the next session begins when the rest ends. Off: it waits for you.</div></div>
+                <button className={`toggle ${S.autoWork ? "on" : ""}`} onClick={() => setS({ autoWork: !S.autoWork })}
+                  role="switch" aria-checked={S.autoWork} aria-label="Auto-start next session" />
               </div>
               <div className="setrow">
                 <div>
