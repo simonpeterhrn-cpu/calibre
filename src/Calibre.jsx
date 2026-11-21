@@ -42,7 +42,8 @@ const DEFAULT_PROJECTS = ["Resale", "Studio", "Admin", "Teaching", "Personal"]
 const emptyData = () => ({
   tasks: [],
   habits: [],
-  sleepLog: {}, // date -> {bed, wake, hours}
+  sleepLog: {}, // wake-up date -> {bed, wake, hours}
+  sleepPending: null, // {bed, date}: "going to bed" pressed, waiting for "I'm up"
   sessions: [], // {date, mode, minutes, taskId, project}
   completedSessions: 0,
   focusMinutesTotal: 0,
@@ -61,6 +62,7 @@ function migrate(d) {
     out.projects = DEFAULT_PROJECTS.map((p) => ({ ...p }));
   }
   if (!out.programDone || typeof out.programDone !== "object") out.programDone = {};
+  if (!out.sleepPending || typeof out.sleepPending !== "object" || !out.sleepPending.bed) out.sleepPending = null;
   /* sleepLog used to be date -> hours (a plain number); now it's
      date -> {bed, wake, hours} so bedtime/wake-time can be logged too */
   const norm = {};
@@ -134,6 +136,25 @@ function fmtDelta(min) {
   return `${txt} ${min > 0 ? "later" : "earlier"} than target`;
 }
 
+const hhmmToMin = (hm) => { const [h, m] = hm.split(":").map(Number); return h * 60 + m; };
+const minToHM = (min) => {
+  const m = ((Math.round(min) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+/* 80 → "1 h 20", 35 → "35 min" */
+const fmtDur = (min) => {
+  const m = Math.round(Math.abs(min)), h = Math.floor(m / 60);
+  return h ? `${h} h ${String(m % 60).padStart(2, "0")}` : `${m} min`;
+};
+/* Position of a clock time on the sleep-window chart: minutes after 20:00.
+   Afternoon times (15:00–19:59) go slightly negative and get clamped. */
+const WIN_SPAN = 16 * 60; // chart covers 20:00 → 12:00
+const winPos = (hm) => {
+  let p = (hhmmToMin(hm) - 20 * 60 + 1440) % 1440;
+  if (p > 1200) p -= 1440;
+  return p;
+};
+
 /* Minutes-from-noon representation of a "HH:MM" clock time. Bedtimes
    cluster in the evening, far from the noon reference point, so
    averaging/variance on this scale doesn't get distorted by the
@@ -178,8 +199,8 @@ function corrLabel(r) {
   if (abs < 0.15) return `No clear relationship yet (r = ${r.toFixed(2)}).`;
   const strength = abs >= 0.6 ? "Strong" : abs >= 0.35 ? "Moderate" : "Weak";
   const dir = r > 0
-    ? "more sleep tends to line up with more focus time the next day"
-    : "more sleep tends to line up with less focus time the next day";
+    ? "more sleep tends to line up with more focus time that day"
+    : "more sleep tends to line up with less focus time that day";
   return `${strength} ${r > 0 ? "positive" : "negative"} link (r = ${r.toFixed(2)}) — ${dir}.`;
 }
 
@@ -745,6 +766,16 @@ const frDay = (ds) => {
     long: dt.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }),
   };
 };
+/* English labels for the Reserve / Habits tabs (their copy is English) */
+const enDay = (ds) => {
+  const [y, m, d] = ds.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return {
+    wd: dt.toLocaleDateString("en-GB", { weekday: "short" }),
+    day: d,
+    long: dt.toLocaleDateString("en-GB", { day: "numeric", month: "long" }),
+  };
+};
 const frTime = (hm) => (hm.endsWith(":00") ? hm.slice(0, 2).replace(/^0/, "") + "h" : hm.replace(":", "h"));
 /* "Aujourd'hui" / "Demain" / "ven. 20 nov" */
 const relDayLabel = (ds, today) => {
@@ -848,7 +879,7 @@ function Spark({ points, color = "var(--brass)", max, height = 40, width = 200, 
   );
 }
 
-/* ================= scatter (sleep vs next-day focus) ================= */
+/* ================= scatter (sleep vs that day's focus) ================= */
 function Scatter({ points, width = 300, height = 170, color = "var(--brass)" }) {
   if (!points.length) return null;
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
@@ -864,6 +895,60 @@ function Scatter({ points, width = 300, height = 170, color = "var(--brass)" }) 
         return <circle key={i} cx={px} cy={py} r="4" fill={color} opacity="0.7" />;
       })}
     </svg>
+  );
+}
+
+/* ================= sleep windows: one bar per night, bed → wake ================
+   Vertical axis is the clock (20:00 at the top, 12:00 at the bottom), so each
+   bar IS the night: where it starts, where it ends, how long. The shaded band
+   is the target window; a bar inside it is on schedule. Tap a night to edit it
+   — including nights that were forgotten (dashed placeholder). */
+function SleepWindows({ nights, targetBed, targetWake, targetHours, selected, onPick }) {
+  const H = 236;
+  const px = (m) => (Math.max(0, Math.min(WIN_SPAN, m)) / WIN_SPAN) * H;
+  const tb = winPos(targetBed);
+  const tw = tb + ((hhmmToMin(targetWake) - hhmmToMin(targetBed) + 1440) % 1440 || 1440);
+  const ticks = [];
+  for (let m = 0; m <= WIN_SPAN; m += 120) ticks.push(m);
+  return (
+    <div className="swin">
+      <div className="swin-axis" style={{ height: H }} aria-hidden="true">
+        {ticks.map((m) => <span key={m} style={{ top: px(m) }}>{parseInt(minToHM(20 * 60 + m), 10)}h</span>)}
+      </div>
+      <div className="swin-main">
+        <div className="swin-bg" style={{ height: H }} aria-hidden="true">
+          {ticks.map((m) => <i key={m} className="swin-grid" style={{ top: px(m) }} />)}
+          <div className="swin-band" style={{ top: px(tb), height: px(tw) - px(tb) }} />
+        </div>
+        <div className="swin-cols">
+          {nights.map((n) => {
+            const log = n.log;
+            const win = log && log.bed && log.wake;
+            let bar = null;
+            if (win) {
+              const bp = winPos(log.bed), dur = Math.round(log.hours * 60);
+              const ok = Math.abs(timeDeltaMin(log.bed, targetBed)) <= 30 && log.hours >= targetHours - 0.5;
+              bar = <div className={`swin-bar ${ok ? "ok" : "off"}`} style={{ top: px(bp), height: Math.max(4, px(bp + dur) - px(bp)) }} />;
+            } else if (log) {
+              bar = <div className="swin-bar legacy" style={{ top: px(tb), height: Math.max(4, px(tb + log.hours * 60) - px(tb)) }} />;
+            } else {
+              bar = <div className="swin-bar empty" style={{ top: px(tb), height: px(tw) - px(tb) }}><span>+</span></div>;
+            }
+            const label = win ? `${log.bed} → ${log.wake}, ${log.hours} h` : log ? `${log.hours} h, no times` : "not logged";
+            return (
+              <button type="button" key={n.ds} className={`swin-col ${selected === n.ds ? "sel" : ""}`} onClick={() => onPick(n.ds)}
+                aria-label={`Night ending ${n.long}: ${label}`} aria-pressed={selected === n.ds}>
+                <div className="swin-cell" style={{ height: H }}>{bar}</div>
+                <div className="swin-lbl">
+                  <span>{n.wd}</span><b>{n.day}</b>
+                  <em>{log ? `${log.hours}h` : "—"}</em>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1033,10 +1118,23 @@ export default function Calibre() {
   const [filter, setFilter] = useState("all");
   const [newHabit, setNewHabit] = useState("");
 
-  /* ---------- sleep form: bedtime + wake time, not a raw hours count ---- */
+  /* ---------- habits view state ---------- */
+  const [habitView, setHabitView] = useState(() => {
+    try { return localStorage.getItem("calibre:habitview") === "week" ? "week" : "list"; } catch { return "list"; }
+  });
+  const [openHabit, setOpenHabit] = useState(null);   // id of the expanded habit row
+  const [habitDraft, setHabitDraft] = useState("");   // rename field of the expanded row
+  const [showDoneHabits, setShowDoneHabits] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+
+  /* ---------- sleep form ----------
+     bedInput/wakeInput are only *overrides*: the fields show the existing log,
+     the pending bedtime or the target schedule until the user types, so logging
+     a night that went as planned is a single tap. sleepSel is the night being
+     edited on the Reserve tab (null = last night). */
   const [bedInput, setBedInput] = useState("");
   const [wakeInput, setWakeInput] = useState("");
-  const [editingSleep, setEditingSleep] = useState(false);
+  const [sleepSel, setSleepSel] = useState(null);
 
   /* ---------- inline task editing ---------- */
   const [editingId, setEditingId] = useState(null);
@@ -1087,7 +1185,9 @@ export default function Calibre() {
      works while the app (or its tab) is open — there is no push server. */
   const dataRef = useRef(null);
   useEffect(() => { dataRef.current = data; }, [data]);
-  useEffect(() => {
+  /* leaving the Reserve tab drops half-typed sleep times so they can't leak
+     onto another night (arriving there with pre-filled times must keep them) */
+  useEffect(() => { if (tab !== "reserve") { setBedInput(""); setWakeInput(""); setSleepSel(null); } }, [tab]);  useEffect(() => {
     if (!S.reminders) return;
     const readFired = () => {
       try { return JSON.parse(localStorage.getItem(REMIND_KEY)) || {}; } catch { return {}; }
@@ -1118,6 +1218,14 @@ export default function Calibre() {
       const inWindWindow = nowMin >= windMin && nowMin < windMin + 30;
       if (inWindWindow && !fired[`wind:${today}`]) {
         if (notify("Wind down", `Target bedtime is ${d.settings.targetBed} — start closing the day.`)) markFired("wind");
+      }
+
+      /* forgot to log the night? nudge from 30 min after the target wake-up
+         time, for two hours, while last night is still unlogged */
+      const [wh, wm] = (d.settings.targetWake || "07:00").split(":").map(Number);
+      const logMin = (wh * 60 + wm + 30) % 1440;
+      if (nowMin >= logMin && nowMin < logMin + 120 && !d.sleepLog[today] && !d.sleepPending && !fired[`slog:${today}`]) {
+        if (notify("Log your night", "Ten seconds: one tap if it went as planned, or correct the times.")) markFired("slog");
       }
 
       /* due tasks: a morning nudge between 09:00 and 11:00 */
@@ -1285,14 +1393,15 @@ export default function Calibre() {
   }
 
   /* ---------- habits ---------- */
-  function toggleHabit(id) {
+  /* toggle one habit on a given day (default today) — the week grid uses
+     this to backfill yesterday */
+  function toggleHabit(id, ds = todayStr()) {
     save({
       ...data,
       habits: data.habits.map((h) => {
         if (h.id !== id) return h;
-        const history = { ...h.history, [todayStr()]: !h.history[todayStr()] };
-        const streak = calcStreak(history);
-        return { ...h, history, best: Math.max(h.best || 0, streak) };
+        const history = { ...h.history, [ds]: !h.history[ds] };
+        return { ...h, history, best: Math.max(h.best || 0, calcStreak(history)) };
       }),
     });
   }
@@ -1305,14 +1414,69 @@ export default function Calibre() {
     const h = data.habits.find((x) => x.id === id);
     showUndo(`Deleted habit "${h?.name}"`, data);
     save({ ...data, habits: data.habits.filter((x) => x.id !== id) });
+    setOpenHabit(null);
+  }
+  function renameHabit(id) {
+    const name = habitDraft.trim();
+    if (!name) return;
+    save({ ...data, habits: data.habits.map((h) => (h.id === id ? { ...h, name } : h)) });
+  }
+  /* archiving hides a habit everywhere but keeps its whole history */
+  function archiveHabit(id) {
+    const h = data.habits.find((x) => x.id === id);
+    showUndo(h?.archived ? `Restored "${h.name}"` : `Archived "${h?.name}" — history kept`, data);
+    save({ ...data, habits: data.habits.map((x) => (x.id === id ? { ...x, archived: !x.archived } : x)) });
+    setOpenHabit(null);
+  }
+  function setView(v) {
+    setHabitView(v);
+    try { localStorage.setItem("calibre:habitview", v); } catch { /* ignore */ }
   }
 
   /* ---------- sleep ---------- */
-  function logSleep() {
-    const hours = sleepHours(bedInput, wakeInput);
+  /* times shown for a night: typed override → existing log → pending bedtime
+     (tonight's key only) → target schedule */
+  function nightTimes(dk) {
+    const ex = data.sleepLog[dk];
+    return {
+      bed: bedInput || ex?.bed || (dk === todayStr() && pend?.bed) || S.targetBed,
+      wake: wakeInput || ex?.wake || S.targetWake,
+    };
+  }
+  function logSleep(dk) {
+    const { bed, wake } = nightTimes(dk);
+    const hours = sleepHours(bed, wake);
     if (hours == null || hours <= 0 || hours > 16) return;
-    save({ ...data, sleepLog: { ...data.sleepLog, [todayStr()]: { bed: bedInput, wake: wakeInput, hours } } });
-    setBedInput(""); setWakeInput(""); setEditingSleep(false);
+    save({
+      ...data,
+      sleepLog: { ...data.sleepLog, [dk]: { bed, wake, hours } },
+      sleepPending: dk === todayStr() ? null : data.sleepPending,
+    });
+    setBedInput(""); setWakeInput("");
+  }
+  function delSleep(dk) {
+    const next = { ...data.sleepLog };
+    delete next[dk];
+    showUndo("Night removed", data);
+    save({ ...data, sleepLog: next });
+  }
+  /* one tap at night… */
+  function bedNow() {
+    const n = new Date();
+    save({ ...data, sleepPending: { bed: minToHM(n.getHours() * 60 + n.getMinutes()), date: todayStr() } });
+  }
+  /* …one tap in the morning, and the night is logged */
+  function wakeNow() {
+    const n = new Date();
+    const wake = minToHM(n.getHours() * 60 + n.getMinutes());
+    const hours = pend ? sleepHours(pend.bed, wake) : null;
+    if (!pend || hours == null || hours <= 0 || hours > 16) {
+      /* forgot to press "going to bed" (or it's stale): let the user fix the times */
+      setSleepSel(null); setBedInput(pend?.bed || ""); setWakeInput(wake); setTab("reserve");
+      return;
+    }
+    showUndo(`Night logged · ${pend.bed} → ${wake} (${hours} h)`, data);
+    save({ ...data, sleepLog: { ...data.sleepLog, [todayStr()]: { bed: pend.bed, wake, hours } }, sleepPending: null });
   }
 
   /* ---------- settings ---------- */
@@ -1367,10 +1531,12 @@ export default function Calibre() {
     const bedMinutes = series.filter((d) => d.bed).map((d) => minutesFromNoon(d.bed));
     const consistency = bedMinutes.length >= 2 ? Math.max(0, Math.round(100 - (stdDev(bedMinutes) / 120) * 100)) : null;
 
-    /* pair each night's sleep with the *next* day's focus minutes */
+    /* sleep is logged under the morning it ends on, so a night belongs to
+       THAT day's focus (it was previously paired with the day after). The
+       last entry — today, still in progress — is left out. */
     const pairs = [];
     for (let i = 0; i < series.length - 1; i++) {
-      if (series[i].sleep > 0) pairs.push([series[i].sleep, series[i + 1].mins]);
+      if (series[i].sleep > 0) pairs.push([series[i].sleep, series[i].mins]);
     }
     const r = pairs.length >= 3 ? pearson(pairs.map((p) => p[0]), pairs.map((p) => p[1])) : null;
 
@@ -1453,6 +1619,167 @@ export default function Calibre() {
   const evMeta = (e) => e.kind === "colle"
     ? `${frTime(e.time)} · ${e.who} · salle ${e.room}${e.q ? " ?" : ""}`
     : e.subj === "autre" ? "Jour surligné sur le calendrier, sans libellé" : `Devoir surveillé · ${SUBJECTS[e.subj].label}`;
+
+  /* ---- habits: active vs archived, what's left today ---- */
+  const wk7 = Array.from({ length: 7 }, (_, k) => addDaysStr(t, k - 6));
+  const activeHabits = data.habits.filter((h) => !h.archived);
+  const archivedHabits = data.habits.filter((h) => h.archived);
+  const habitsTodo = activeHabits.filter((h) => !h.history[t]);
+  const habitsDone = activeHabits.filter((h) => h.history[t]);
+
+  /* ---- sleep: live bedtime, last 7 nights, debt, tonight's plan ---- */
+  const nowMin = nowD.getHours() * 60 + nowD.getMinutes();
+  /* a pending bedtime older than 16 h means "I'm up" was never pressed — ignore it */
+  const pendAge = data.sleepPending ? (Date.now() - new Date(`${data.sleepPending.date}T${data.sleepPending.bed}:00`).getTime()) / 60000 : null;
+  const pend = data.sleepPending && pendAge >= 0 && pendAge <= 16 * 60 ? data.sleepPending : null;
+  const nights7 = wk7.map((ds) => ({ ds, log: data.sleepLog[ds] || null, ...enDay(ds) }));
+  const loggedNights = nights7.filter((n) => n.log && n.log.hours > 0);
+  const avg7 = loggedNights.length ? loggedNights.reduce((a, n) => a + n.log.hours, 0) / loggedNights.length : 0;
+  /* debt = minutes short of the target, summed over the nights logged this week */
+  const debtMin = Math.round(loggedNights.reduce((a, n) => a + Math.max(0, targetHours * 60 - n.log.hours * 60), 0));
+  /* pay it back over ~5 evenings, in 15-min steps, never more than an hour earlier */
+  const catchUp = debtMin < 30 ? 0 : Math.min(60, Math.max(15, Math.round(debtMin / 5 / 15) * 15));
+  const tomorrowDS = AGENDA.find((e) => e.kind === "ds" && e.date === addDaysStr(t, 1)) || null;
+  /* the night before a DS: be in bed at least 8 h before the target wake-up */
+  const dsCatchUp = tomorrowDS ? Math.max(0, -(timeDeltaMin(minToHM(hhmmToMin(S.targetWake) - 480), S.targetBed) ?? 0)) : 0;
+  const tonightExtra = Math.max(catchUp, dsCatchUp);
+  const tonightBed = minToHM(hhmmToMin(S.targetBed) - tonightExtra);
+  const sinceBed = (nowMin - hhmmToMin(tonightBed) + 1440) % 1440;
+  const lateMin = sinceBed > 0 && sinceBed < 300 ? sinceBed : 0; // up to 5 h past bedtime still counts as "late"
+  const untilBed = (hhmmToMin(tonightBed) - nowMin + 1440) % 1440;
+  const bedCountdown = lateMin
+    ? { late: true, text: `${fmtDur(lateMin)} past` }
+    : untilBed <= 360 ? { late: false, text: `in ${fmtDur(untilBed)}` } : { late: false, text: `at ${tonightBed}` };
+  const tonightNotes = [];
+  if (catchUp > 0 && catchUp >= dsCatchUp) tonightNotes.push(`Sleep debt ${fmtDur(debtMin)} over ${loggedNights.length} night${loggedNights.length > 1 ? "s" : ""} — ${catchUp} min earlier tonight pays it back in about 5 evenings.`);
+  if (tomorrowDS) tonightNotes.push(`Tomorrow: ${tomorrowDS.label} — aim for 8 h.`);
+  const isNightHours = nowMin >= 19 * 60 || nowMin < 4 * 60;
+  /* pending → sleeping; log → morning/day and last night is missing; evening → plan tonight; done → nothing to do */
+  const sleepMode = pend ? "pending" : !todayLog && !isNightHours ? "log" : isNightHours ? "evening" : "done";
+  const selDate = sleepSel || t;
+
+  /* does sleep change how much you focus? same-day focus after short vs long nights */
+  const sleepInsight = (() => {
+    const focusOn = {};
+    data.sessions.forEach((s) => { focusOn[s.date] = (focusOn[s.date] || 0) + s.minutes; });
+    const thr = Math.max(6, targetHours - 0.5);
+    const hi = [], lo = [];
+    for (let i = 1; i <= 60; i++) { // today is excluded: its focus time isn't finished
+      const ds = addDaysStr(t, -i);
+      const log = data.sleepLog[ds];
+      if (!log || !(log.hours > 0) || !focusOn[ds]) continue;
+      (log.hours >= thr ? hi : lo).push(focusOn[ds]);
+    }
+    if (hi.length < 3 || lo.length < 3) return null;
+    const avg = (a) => Math.round(a.reduce((x, y) => x + y, 0) / a.length);
+    return { thr, hi: avg(hi), lo: avg(lo), nHi: hi.length, nLo: lo.length };
+  })();
+
+  /* two time fields pre-filled with the best guess (existing log → pending
+     bedtime → target), so a night that went as planned is one tap */
+  const sleepTimesRow = (dk) => {
+    const { bed, wake } = nightTimes(dk);
+    const hrs = sleepHours(bed, wake);
+    const logged = data.sleepLog[dk];
+    const asPlanned = bed === S.targetBed && wake === S.targetWake;
+    const bad = hrs == null || hrs <= 0 || hrs > 16;
+    const dBed = bad ? null : timeDeltaMin(bed, S.targetBed);
+    return (
+      <>
+        <div className="composer" style={{ marginTop: 0, alignItems: "flex-end" }}>
+          <label className="tlabel">Bed
+            <input type="time" className="inp" aria-label="Bedtime" value={bed} onChange={(e) => setBedInput(e.target.value)} />
+          </label>
+          <label className="tlabel">Up
+            <input type="time" className="inp" aria-label="Wake time" value={wake} onChange={(e) => setWakeInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && logSleep(dk)} />
+          </label>
+          <button className="addbtn" disabled={bad} onClick={() => logSleep(dk)}>
+            {logged ? "Update" : asPlanned ? "As planned ✓" : "Save"}
+          </button>
+        </div>
+        <div className="setsub" style={{ marginTop: 8, color: bad ? "var(--crimson)" : undefined }}>
+          {bad
+            ? "Check the times — that doesn't look like a night."
+            : `${hrs} h of sleep${asPlanned ? " — exactly your target" : dBed ? ` · bed ${fmtDelta(dBed)}` : ""}`}
+        </div>
+      </>
+    );
+  };
+
+  /* the sleep card: it changes with the moment — log last night, sleeping, plan tonight, or a summary */
+  const renderSleepPanel = (title = "Reserve") => (
+    <div className="panel">
+      <h3>{title}</h3>
+      {sleepMode === "pending" && (
+        <>
+          <div className="sleep-q">Sleeping since <b>{pend.bed}</b></div>
+          <div className="setsub">Tap when you wake up — the night logs itself.</div>
+          <div className="sleep-actions"><button className="addbtn" style={{ padding: "0 26px" }} onClick={wakeNow}>I'm up</button></div>
+        </>
+      )}
+      {sleepMode === "log" && (
+        <>
+          <div className="sleep-q">Last night?</div>
+          <div className="setsub" style={{ marginBottom: 12 }}>Pre-filled with your target — one tap if it went as planned, otherwise correct the times.</div>
+          {sleepTimesRow(t)}
+        </>
+      )}
+      {sleepMode === "evening" && (
+        <>
+          <div className="sleep-q">Bed at <b>{tonightBed}</b> <span style={{ color: bedCountdown.late ? "var(--crimson)" : "var(--slate)", fontSize: 13 }}>· {bedCountdown.text}</span></div>
+          {tonightNotes.map((n, i) => <div className="setsub" key={i} style={{ marginTop: 3 }}>{n}</div>)}
+          <div className="sleep-actions">
+            <button className="addbtn" style={{ padding: "0 26px" }} onClick={bedNow}>Going to bed</button>
+            {!todayLog && <button className="laction" onClick={() => { setSleepSel(null); setTab("reserve"); }}>Last night isn't logged — log it →</button>}
+          </div>
+        </>
+      )}
+      {sleepMode === "done" && (
+        <>
+          <div className="sleep-q"><b>{todayLog.hours} h</b>{todayLog.bed && todayLog.wake ? <span style={{ color: "var(--slate)", fontSize: 13 }}> · {todayLog.bed} → {todayLog.wake}</span> : null}</div>
+          {bedDelta != null && <div className="setsub" style={{ color: Math.abs(bedDelta) <= 15 ? "var(--jade)" : "var(--crimson)" }}>Bed {fmtDelta(bedDelta)}</div>}
+          <div className="setsub" style={{ marginTop: 3 }}>
+            {debtMin >= 30 ? `Sleep debt ${fmtDur(debtMin)} this week` : "No sleep debt this week"} · tonight: bed at {tonightBed}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  /* one compact habit row; the details (best, 6-week strip, rename, archive, delete) open on demand */
+  const last42 = Array.from({ length: 42 }, (_, k) => addDaysStr(t, k - 41));
+  const renderHabitRow = (h) => {
+    const done = !!h.history[t];
+    const streak = calcStreak(h.history);
+    const open = openHabit === h.id;
+    const toggleOpen = () => { setOpenHabit(open ? null : h.id); setHabitDraft(h.name); };
+    return (
+      <div className={`hrow ${done ? "done" : ""}`} key={h.id}>
+        <div className="hmain">
+          <button className={`hcheck ${done ? "on" : ""}`} onClick={() => toggleHabit(h.id)} role="checkbox" aria-checked={done}
+            aria-label={`${done ? "Untick" : "Tick"} "${h.name}" for today`}>{done ? "✓" : ""}</button>
+          <button className="hname" onClick={toggleOpen} aria-expanded={open}>{h.name}</button>
+          {streak > 0 && <span className="hstreak" title="current streak">{streak} d</span>}
+          <span className="hdots" aria-hidden="true">{wk7.map((ds) => <i key={ds} className={h.history[ds] ? "f" : ""} />)}</span>
+          <button className="laction" onClick={toggleOpen} aria-label={`Details for "${h.name}"`}>{open ? "▴" : "⋯"}</button>
+        </div>
+        {open && (
+          <div className="hdetail">
+            <div className="setsub">Streak {streak} d · best {Math.max(h.best || 0, streak)} d · {last42.filter((ds) => h.history[ds]).length} of the last 42 days</div>
+            <div className="hheat" aria-hidden="true">{last42.map((ds) => <i key={ds} className={h.history[ds] ? "f" : ""} title={ds} />)}</div>
+            <div className="composer" style={{ marginTop: 12 }}>
+              <input className="inp" style={{ flex: 1, minWidth: 140 }} value={habitDraft} aria-label="Rename habit"
+                onChange={(e) => setHabitDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && renameHabit(h.id)} />
+              <button className="quiet" style={{ marginTop: 0 }} onClick={() => renameHabit(h.id)}>Rename</button>
+              <button className="quiet" style={{ marginTop: 0 }} onClick={() => archiveHabit(h.id)}>Archive</button>
+              <button className="danger" style={{ marginTop: 0, marginRight: 0 }} onClick={() => delHabit(h.id)}>Delete</button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const SYNC = {
     local: { color: "var(--slate)", label: "Local only — data stays in this browser" },
@@ -1586,24 +1913,54 @@ export default function Calibre() {
         .addbtn:active{background:var(--brass-lo);}
 
         /* habits */
-        .comps{display:flex;gap:18px;flex-wrap:wrap;}
-        .comp{width:158px;background:var(--surface);box-shadow:var(--shadow);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-          border:1px solid var(--steel);border-radius:13px;
-          padding:16px 14px;display:flex;flex-direction:column;gap:9px;position:relative;}
-        .comp.on{border-color:var(--jade);}
-        .comp-name{font-size:13px;font-weight:500;line-height:1.25;color:var(--ivory);padding-right:16px;}
-        .comp-streak{font-family:'IBM Plex Mono',monospace;font-size:30px;color:var(--brass);line-height:1;}
-        .comp-unit{font-size:9px;color:var(--slate);letter-spacing:.1em;}
-        .comp-best{font-size:10px;color:var(--slate);}
-        .dots{display:flex;gap:4px;margin-top:4px;}
-        .dot{width:13px;height:13px;border-radius:50%;border:1px solid var(--steel);}
-        .dot.f{background:var(--jade);border-color:var(--jade);}
-        .comp-btn{margin-top:4px;background:var(--tint-a);border:1px solid var(--steel);color:var(--case);
-          padding:7px;border-radius:8px;font-size:12px;cursor:pointer;font-family:inherit;}
-        .comp-btn.on{background:var(--jade);border-color:var(--jade);color:var(--on-accent);font-weight:600;}
-        .comp-del{position:absolute;top:8px;right:10px;background:none;border:none;color:var(--slate);
-          cursor:pointer;font-size:14px;opacity:.5;font-family:inherit;}
-        .comp-del:hover{opacity:1;color:var(--crimson);}
+        .habits-wrap{max-width:780px;}
+        .hhead{display:flex;align-items:center;gap:16px;margin-bottom:14px;flex-wrap:wrap;}
+        .hprog{flex:1;min-width:140px;height:6px;border-radius:3px;background:var(--tint-b);overflow:hidden;}
+        .hprog i{display:block;height:100%;background:var(--jade);border-radius:3px;transition:width .25s;}
+        .hrow{border-bottom:1px solid var(--row-line);}
+        .hrow:last-child{border-bottom:none;}
+        .hmain{display:flex;align-items:center;gap:12px;padding:8px 16px;min-height:46px;}
+        .hcheck{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--brass-lo);background:transparent;
+          color:var(--on-accent);cursor:pointer;display:flex;align-items:center;justify-content:center;
+          font-size:14px;flex-shrink:0;padding:0;font-family:inherit;}
+        .hcheck:hover{background:var(--tint-b);}
+        .hcheck.on{background:var(--jade);border-color:var(--jade);}
+        .hcheck:focus-visible{outline:2px solid var(--brass);outline-offset:2px;}
+        .hname{flex:1;min-width:0;text-align:left;background:none;border:none;color:var(--ivory);font-size:14px;
+          font-family:inherit;cursor:pointer;padding:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .hrow.done .hname{color:var(--slate);}
+        .hstreak{font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--brass);background:var(--tint-a);
+          border-radius:10px;padding:2px 8px;flex-shrink:0;}
+        .hdots{display:flex;gap:3px;flex-shrink:0;}
+        .hdots i{width:8px;height:8px;border-radius:50%;background:var(--tint-c);}
+        .hdots i.f{background:var(--jade);}
+        .hdetail{padding:2px 16px 14px 54px;}
+        .hheat{display:grid;grid-template-columns:repeat(21,10px);gap:2px;margin-top:8px;}
+        .hheat i{width:10px;height:10px;border-radius:2px;background:var(--heat0);}
+        .hheat i.f{background:var(--heat3);}
+        .hfold{display:flex;align-items:center;gap:8px;width:100%;padding:11px 16px;border:none;border-top:1px solid var(--row-line);
+          background:var(--tint-a);color:var(--slate);font-size:12px;cursor:pointer;font-family:inherit;text-align:left;}
+        .hfold:hover{color:var(--ivory);}
+        .harch{margin-top:18px;}
+        .hgrid-wrap{overflow-x:auto;}
+        .hgrid{min-width:430px;border:1px solid var(--steel);border-radius:11px;background:var(--surface);
+          box-shadow:var(--shadow);padding:6px 14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);}
+        .hgrid-row{display:grid;grid-template-columns:minmax(120px,1fr) repeat(7,34px) 46px;align-items:center;gap:6px;
+          padding:5px 0;border-bottom:1px solid var(--row-line);}
+        .hgrid-row:last-child{border-bottom:none;}
+        .hgrid-head{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--slate);text-align:center;text-transform:uppercase;}
+        .hgrid-head span{display:flex;flex-direction:column;align-items:center;line-height:1.25;}
+        .hgrid-head b{font-size:13px;color:var(--ivory);font-weight:500;}
+        .hgrid-head .today b{color:var(--brass);}
+        .hgrid-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .hcell{width:28px;height:28px;margin:0 auto;border-radius:7px;border:1.5px solid var(--steel);
+          background:transparent;cursor:pointer;padding:0;}
+        .hcell:hover{background:var(--tint-b);}
+        .hcell.on{background:var(--jade);border-color:var(--jade);}
+        .hcell.today{border-color:var(--brass-lo);}
+        .hcell.on.today{border-color:var(--jade);}
+        .hcell:focus-visible{outline:2px solid var(--brass);outline-offset:2px;}
+        .hgrid-streak{text-align:center;font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--brass);}
         .heatwrap{overflow-x:auto;padding-bottom:6px;}
         .heatmonths{display:flex;gap:2px;margin-bottom:5px;}
         .heatmonth{width:9px;flex-shrink:0;font-size:8px;color:var(--slate);white-space:nowrap;overflow:visible;}
@@ -1612,14 +1969,34 @@ export default function Calibre() {
         .heatcell{width:9px;height:9px;border-radius:2px;flex-shrink:0;}
 
         /* reserve */
-        .gauge-wrap{display:flex;justify-content:center;margin:6px 0 8px;}
-        .weekbars{display:flex;gap:10px;width:fit-content;margin:26px auto 0;height:96px;}
-        .wb{width:26px;height:96px;background:var(--tint-b);border-radius:4px;display:flex;
-          align-items:flex-end;position:relative;}
-        .wbf{width:100%;background:var(--brass);border-radius:4px;}
-        .wbl{position:absolute;bottom:-20px;width:100%;text-align:center;font-size:9px;color:var(--slate);}
-        .wbv{position:absolute;top:-16px;width:100%;text-align:center;font-size:9px;color:var(--slate);font-family:'IBM Plex Mono',monospace;}
-        .target-line{position:absolute;left:0;right:0;height:0;border-top:1px dashed var(--jade);opacity:.55;pointer-events:none;}
+        .reserve-wrap{max-width:820px;}
+        .sleep-q{font-size:16px;color:var(--ivory);margin-bottom:4px;}
+        .sleep-q b{font-family:'IBM Plex Mono',monospace;color:var(--brass);font-weight:500;}
+        .sleep-actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:12px;}
+        .tlabel{display:flex;flex-direction:column;gap:4px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--slate);}
+        .addbtn:disabled{opacity:.45;cursor:default;}
+        .swin{display:grid;grid-template-columns:30px 1fr;gap:8px;}
+        .swin-axis{position:relative;}
+        .swin-axis span{position:absolute;right:0;transform:translateY(-50%);font-family:'IBM Plex Mono',monospace;font-size:9px;color:var(--slate);}
+        .swin-main{position:relative;}
+        .swin-bg{position:absolute;left:0;right:0;top:0;}
+        .swin-grid{position:absolute;left:0;right:0;height:0;border-top:1px solid var(--row-line);}
+        .swin-band{position:absolute;left:0;right:0;background:var(--tint-b);border-top:1px dashed var(--steel-strong);border-bottom:1px dashed var(--steel-strong);}
+        .swin-cols{position:relative;display:grid;grid-template-columns:repeat(7,1fr);gap:6px;}
+        .swin-col{background:none;border:none;padding:0;cursor:pointer;font-family:inherit;color:inherit;border-radius:8px;}
+        .swin-col:focus-visible{outline:2px solid var(--brass);outline-offset:2px;}
+        .swin-col:hover .swin-cell{background:var(--tint-a);border-radius:8px;}
+        .swin-col.sel .swin-cell{background:var(--tint-a);outline:1px solid var(--steel-strong);border-radius:8px;}
+        .swin-cell{position:relative;}
+        .swin-bar{position:absolute;left:22%;right:22%;border-radius:7px;}
+        .swin-bar.ok{background:var(--jade);}
+        .swin-bar.off{background:#e8a93a;}
+        .swin-bar.legacy{background:var(--slate);opacity:.4;}
+        .swin-bar.empty{border:1.5px dashed var(--steel-strong);display:flex;align-items:center;justify-content:center;color:var(--slate);font-size:18px;}
+        .swin-lbl{display:flex;flex-direction:column;align-items:center;gap:1px;padding-top:6px;line-height:1.25;}
+        .swin-lbl span{font-family:'IBM Plex Mono',monospace;font-size:9px;text-transform:uppercase;color:var(--slate);letter-spacing:.1em;}
+        .swin-lbl b{font-family:'IBM Plex Mono',monospace;font-size:13px;color:var(--ivory);font-weight:500;}
+        .swin-lbl em{font-style:normal;font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--slate);}
 
         /* insights */
         .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;margin-bottom:26px;}
@@ -1743,7 +2120,6 @@ export default function Calibre() {
           .agenda-day{grid-template-columns:52px minmax(0,1fr);gap:12px;}
           .main{padding:22px 16px 100px;max-height:none;}
           .h1{font-size:23px;}
-          .comp{width:calc(50% - 9px);}
           .stat{min-width:96px;padding:12px 14px;}
           .today-grid{grid-template-columns:1fr;gap:22px;}
           .toast{bottom:calc(76px + env(safe-area-inset-bottom));width:calc(100% - 32px);max-width:420px;}
@@ -1784,6 +2160,7 @@ export default function Calibre() {
                 </div>
               </div>
               <div className="today-side">
+                {sleepMode !== "done" && renderSleepPanel()}
                 <div className="panel" style={{ borderColor: "var(--steel-strong)" }}>
                   <h3>Programme · {currentWeek ? currentWeek.title : currentPhase.title.split("—")[0].trim()}</h3>
                   {nextProgramItem ? (
@@ -1866,41 +2243,21 @@ export default function Calibre() {
                   {docket.length > 8 && <div className="setsub" style={{ marginTop: 8 }}>+{docket.length - 8} more in the Manifest.</div>}
                 </div>
                 <div className="panel">
-                  <h3>Habits</h3>
-                  {data.habits.length === 0 && <div className="setsub">No habits yet — add them in the Habits tab.</div>}
-                  {data.habits.map((h) => {
-                    const doneToday = !!h.history[t];
-                    return (
-                      <div className="drow" key={h.id}>
-                        <div className="lbody">
-                          <span style={{ fontSize: 13 }}>{h.name}</span>
-                          <span className="esttag" style={{ marginLeft: 8 }}>{calcStreak(h.history)}d streak</span>
-                        </div>
-                        <button className={`comp-btn ${doneToday ? "on" : ""}`} style={{ marginTop: 0, padding: "5px 12px" }}
-                          onClick={() => toggleHabit(h.id)} aria-pressed={doneToday}>
-                          {doneToday ? "✓" : "Mark"}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="panel">
-                  <h3>Reserve</h3>
-                  {todayLog ? (
-                    <div className="setsub">
-                      <b style={{ color: "var(--jade)", fontFamily: "'IBM Plex Mono',monospace" }}>{todayLog.hours}h</b>
-                      {todayLog.bed && todayLog.wake && <> · {todayLog.bed} → {todayLog.wake}</>} · {stats.avgSleep.toFixed(1)}h average this week.
+                  <h3>Habits{activeHabits.length > 0 && <span className="esttag" style={{ marginLeft: 10 }}>{habitsDone.length}/{activeHabits.length} today</span>}</h3>
+                  {activeHabits.length === 0 && <div className="setsub">No habits yet — add them in the Habits tab.</div>}
+                  {activeHabits.length > 0 && habitsTodo.length === 0 && <div className="setsub"><b style={{ color: "var(--jade)" }}>All done for today ✓</b></div>}
+                  {habitsTodo.slice(0, 5).map((h) => (
+                    <div className="drow" key={h.id}>
+                      <button className="hcheck" onClick={() => toggleHabit(h.id)} role="checkbox" aria-checked={false}
+                        aria-label={`Tick "${h.name}" for today`} />
+                      <div className="lbody"><span style={{ fontSize: 13 }}>{h.name}</span></div>
+                      {calcStreak(h.history) > 0 && <span className="hstreak">{calcStreak(h.history)} d</span>}
                     </div>
-                  ) : (
-                    <div className="composer" style={{ marginTop: 0 }}>
-                      <input type="time" className="inp" style={{ flex: 1, minWidth: 96 }} aria-label="Bedtime"
-                        value={bedInput} onChange={(e) => setBedInput(e.target.value)} />
-                      <input type="time" className="inp" style={{ flex: 1, minWidth: 96 }} aria-label="Wake time"
-                        value={wakeInput} onChange={(e) => setWakeInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && logSleep()} />
-                      <button className="addbtn" onClick={logSleep}>Log</button>
-                    </div>
-                  )}
+                  ))}
+                  {habitsTodo.length > 5 && <div className="setsub" style={{ marginTop: 6 }}>+{habitsTodo.length - 5} more to do</div>}
+                  {activeHabits.length > 0 && <button className="laction" style={{ padding: "8px 0 0" }} onClick={() => setTab("habits")}>all habits →</button>}
                 </div>
+                {sleepMode === "done" && renderSleepPanel()}
               </div>
             </div>
           </>
@@ -2209,34 +2566,86 @@ export default function Calibre() {
         {tab === "habits" && (
           <>
             <h1 className="h1">Habits</h1>
-            <p className="sub">Sub-dials — small mechanisms, kept running. Last 6 days shown as dots.</p>
-            <div className="comps">
-              {data.habits.length === 0 && <div className="empty" style={{ width: "100%" }}>No habits yet. Add one below.</div>}
-              {data.habits.map((h) => {
-                const doneToday = !!h.history[t];
-                const streak = calcStreak(h.history);
-                const days = [];
-                for (let i = 5; i >= 1; i--) days.push(!!h.history[dateStr(Date.now() - i * DAY)]);
-                return (
-                  <div key={h.id} className={`comp ${doneToday ? "on" : ""}`}>
-                    <button className="comp-del" onClick={() => delHabit(h.id)} aria-label={`Delete habit "${h.name}"`}>×</button>
-                    <div className="comp-name">{h.name}</div>
-                    <div><span className="comp-streak">{streak}</span> <span className="comp-unit">DAY STREAK</span></div>
-                    <div className="comp-best">Best: {Math.max(h.best || 0, streak)} days</div>
-                    <div className="dots" aria-hidden="true">{days.map((d, i) => <div key={i} className={`dot ${d ? "f" : ""}`} />)}</div>
-                    <button className={`comp-btn ${doneToday ? "on" : ""}`} onClick={() => toggleHabit(h.id)} aria-pressed={doneToday}>
-                      {doneToday ? "✓ Done today" : "Mark today"}
+            <p className="sub">
+              {activeHabits.length === 0
+                ? "Small actions, repeated. Add your first one below."
+                : habitsTodo.length === 0 ? "Everything is done for today." : `${habitsTodo.length} left today — ${habitsDone.length} of ${activeHabits.length} done.`}
+            </p>
+            <div className="habits-wrap">
+            {activeHabits.length > 0 && (
+              <div className="hhead">
+                <div className="hprog" role="progressbar" aria-label="Habits done today" aria-valuemin={0}
+                  aria-valuemax={activeHabits.length} aria-valuenow={habitsDone.length}>
+                  <i style={{ width: `${(habitsDone.length / activeHabits.length) * 100}%` }} />
+                </div>
+                <div className="toolbar" role="group" aria-label="Habit view" style={{ margin: 0 }}>
+                  <button className={`chip ${habitView === "list" ? "on" : ""}`} onClick={() => setView("list")} aria-pressed={habitView === "list"}>Today</button>
+                  <button className={`chip ${habitView === "week" ? "on" : ""}`} onClick={() => setView("week")} aria-pressed={habitView === "week"}>Week</button>
+                </div>
+              </div>
+            )}
+
+            {habitView === "list" && activeHabits.length > 0 && (
+              <div className="ledger">
+                {habitsTodo.length === 0 && <div className="empty" style={{ padding: 18 }}><b style={{ color: "var(--jade)" }}>All done for today ✓</b></div>}
+                {habitsTodo.map(renderHabitRow)}
+                {habitsDone.length > 0 && (
+                  <>
+                    <button className="hfold" onClick={() => setShowDoneHabits(!showDoneHabits)} aria-expanded={showDoneHabits}>
+                      <span aria-hidden="true">{showDoneHabits ? "▾" : "▸"}</span> {habitsDone.length} done today
                     </button>
+                    {showDoneHabits && habitsDone.map(renderHabitRow)}
+                  </>
+                )}
+              </div>
+            )}
+
+            {habitView === "week" && activeHabits.length > 0 && (
+              <div className="hgrid-wrap">
+                <div className="hgrid" role="grid" aria-label="Habits over the last 7 days">
+                  <div className="hgrid-row hgrid-head" role="row">
+                    <span />
+                    {wk7.map((ds) => (
+                      <span key={ds} className={ds === t ? "today" : ""} role="columnheader">{enDay(ds).wd.slice(0, 1)}<b>{enDay(ds).day}</b></span>
+                    ))}
+                    <span role="columnheader">streak</span>
                   </div>
-                );
-              })}
-            </div>
+                  {activeHabits.map((h) => (
+                    <div className="hgrid-row" role="row" key={h.id}>
+                      <span className="hgrid-name" title={h.name} role="rowheader">{h.name}</span>
+                      {wk7.map((ds) => (
+                        <button key={ds} className={`hcell ${h.history[ds] ? "on" : ""} ${ds === t ? "today" : ""}`}
+                          onClick={() => toggleHabit(h.id, ds)} aria-pressed={!!h.history[ds]} aria-label={`${h.name}, ${enDay(ds).wd} ${enDay(ds).long}`} />
+                      ))}
+                      <span className="hgrid-streak">{calcStreak(h.history)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="composer">
               <input className="inp" style={{ flex: 1, minWidth: 180 }} placeholder="New habit…" aria-label="New habit" value={newHabit}
                 onChange={(e) => setNewHabit(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addHabit()} />
               <button className="addbtn" onClick={addHabit}>Add</button>
             </div>
-            <YearHeatmap habits={data.habits} />
+
+            {archivedHabits.length > 0 && (
+              <div className="harch">
+                <button className="laction" onClick={() => setShowArchived(!showArchived)} aria-expanded={showArchived}>
+                  {showArchived ? "▾" : "▸"} Archived ({archivedHabits.length})
+                </button>
+                {showArchived && archivedHabits.map((h) => (
+                  <div className="drow" key={h.id}>
+                    <div className="lbody"><span style={{ fontSize: 13, color: "var(--slate)" }}>{h.name}</span></div>
+                    <button className="laction" onClick={() => archiveHabit(h.id)}>restore</button>
+                    <button className="laction del" onClick={() => delHabit(h.id)}>delete</button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <YearHeatmap habits={activeHabits} />
+            </div>
           </>
         )}
 
@@ -2244,69 +2653,86 @@ export default function Calibre() {
         {tab === "reserve" && (
           <>
             <h1 className="h1">Reserve</h1>
-            <p className="sub">Sleep, read like a power reserve — the energy left to run on.</p>
-            <ReserveGauge avg={stats.avgSleep} target={targetHours} />
-            <div className="weekbars" style={{ position: "relative" }}>
-              <div className="target-line" style={{ bottom: `${Math.min((targetHours / 9) * 100, 100)}%` }} aria-hidden="true" />
-              {stats.last7.map((d, i) => (
-                <div className="wb" key={i}>
-                  {d.sleep > 0 && <div className="wbv">{d.sleep}</div>}
-                  <div className="wbf" style={{ height: `${Math.min((d.sleep / 9) * 100, 100)}%` }} />
-                  <div className="wbl">{["S", "M", "T", "W", "T", "F", "S"][new Date(d.ds + "T12:00:00").getDay()]}</div>
+            <p className="sub">
+              {sleepMode === "log" ? "Last night isn't logged yet — one tap if it went as planned."
+                : sleepMode === "pending" ? "Sleeping… tap “I'm up” in the morning."
+                : debtMin >= 30 ? `You're ${fmtDur(debtMin)} short this week — tonight: bed at ${tonightBed}.`
+                : "Rested this week. Keep the rhythm."}
+            </p>
+            <div className="reserve-wrap">
+              {renderSleepPanel("Right now")}
+
+              <div className="cards">
+                <div className="card">
+                  <div className="cn">{debtMin >= 30 ? fmtDur(debtMin) : "0"}</div>
+                  <div className="cl">SLEEP DEBT / 7 NIGHTS</div>
+                  <div className="card-sub">{debtMin >= 30 ? "short of your target" : "all caught up"}</div>
                 </div>
-              ))}
-            </div>
+                <div className="card">
+                  <div className="cn">{avg7 ? avg7.toFixed(1) : "—"}<span style={{ fontSize: 14, color: "var(--slate)" }}>{avg7 ? " h" : ""}</span></div>
+                  <div className="cl">AVERAGE NIGHT</div>
+                  <div className="card-sub">target {targetHours.toFixed(1)} h</div>
+                </div>
+                <div className="card">
+                  <div className="cn">{loggedNights.length}<span style={{ fontSize: 14, color: "var(--slate)" }}> / 7</span></div>
+                  <div className="cl">NIGHTS LOGGED</div>
+                  <div className="card-sub">{loggedNights.length === 7 ? "complete week" : `${7 - loggedNights.length} to fill in below`}</div>
+                </div>
+                <div className="card">
+                  <div className="cn">{tonightBed}</div>
+                  <div className="cl">BED TONIGHT</div>
+                  <div className="card-sub">{tonightExtra > 0 ? `${tonightExtra} min earlier than usual` : "your target"}</div>
+                </div>
+              </div>
 
-            <div className="panel" style={{ maxWidth: 480, margin: "40px auto 0" }}>
-              <h3>Last night</h3>
-              {todayLog && !editingSleep ? (
-                <>
-                  <div className="setlbl">
-                    {todayLog.bed || "—"} <span style={{ color: "var(--slate)" }}>→</span> {todayLog.wake || "—"}
-                    {" · "}<b style={{ color: "var(--jade)", fontFamily: "'IBM Plex Mono',monospace" }}>{todayLog.hours}h</b>
-                  </div>
-                  {bedDelta != null && (
-                    <div className="setsub" style={{ marginTop: 6, color: Math.abs(bedDelta) <= 15 ? "var(--jade)" : "var(--crimson)" }}>
-                      Bedtime {fmtDelta(bedDelta)}
-                    </div>
-                  )}
-                  <button className="quiet" onClick={() => { setBedInput(todayLog.bed || ""); setWakeInput(todayLog.wake || ""); setEditingSleep(true); }}>
-                    Edit
-                  </button>
-                </>
-              ) : (
-                <>
-                  <div className="composer" style={{ marginTop: 0 }}>
-                    <input type="time" className="inp" aria-label="Bedtime" value={bedInput} onChange={(e) => setBedInput(e.target.value)} />
-                    <input type="time" className="inp" aria-label="Wake time" value={wakeInput} onChange={(e) => setWakeInput(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && logSleep()} />
-                    <button className="addbtn" onClick={logSleep}>{todayLog ? "Update" : "Log night"}</button>
-                    {editingSleep && <button className="laction" onClick={() => { setEditingSleep(false); setBedInput(""); setWakeInput(""); }}>cancel</button>}
-                  </div>
-                  {bedInput && wakeInput && (() => {
-                    const preview = sleepHours(bedInput, wakeInput);
-                    const suspicious = preview > 16;
-                    return (
-                      <div className="setsub" style={{ marginTop: 8, color: suspicious ? "var(--crimson)" : undefined }}>
-                        {preview}h of sleep{suspicious ? " — check the times, that seems too long to log" : ""}
-                      </div>
-                    );
-                  })()}
-                </>
+              <div className="panel">
+                <h3>The last 7 nights</h3>
+                <SleepWindows nights={nights7} targetBed={S.targetBed} targetWake={S.targetWake} targetHours={targetHours}
+                  selected={selDate} onPick={(ds) => { setSleepSel(ds); setBedInput(""); setWakeInput(""); }} />
+                <div className="setsub" style={{ marginTop: 12 }}>
+                  Each bar is a night, from bedtime to wake-up. The shaded band is your target window: <b style={{ color: "var(--jade)" }}>green</b> = on schedule,
+                  {" "}<b style={{ color: "#e8a93a" }}>amber</b> = off it, dashed = not logged. Tap any night — including a forgotten one — to fill it in below.
+                </div>
+              </div>
+
+              {/* when last night is unlogged, the top card already holds this exact form */}
+              {!(sleepMode === "log" && selDate === t) && (
+                <div className="panel">
+                  <h3>{selDate === t ? "Last night" : `Night ending ${enDay(selDate).wd} ${enDay(selDate).long}`}</h3>
+                  {sleepTimesRow(selDate)}
+                  {data.sleepLog[selDate] && <button className="laction del" style={{ padding: "10px 0 0" }} onClick={() => delSleep(selDate)}>remove this night</button>}
+                </div>
               )}
-            </div>
 
-            <div className="panel" style={{ maxWidth: 480, margin: "14px auto 0" }}>
-              <h3>Target schedule</h3>
-              <div className="setrow">
-                <div><div className="setlbl">Bedtime</div><div className="setsub">Aim to be asleep by</div></div>
-                <input type="time" className="inp" value={S.targetBed} onChange={(e) => setS({ targetBed: e.target.value })} aria-label="Target bedtime" />
+              <div className="panel">
+                <h3>Sleep and focus</h3>
+                {sleepInsight ? (
+                  <>
+                    <div className="setlbl" style={{ fontSize: 14, lineHeight: 1.55 }}>
+                      After nights of {sleepInsight.thr.toFixed(1)} h or more, you focus <b style={{ color: "var(--brass)" }}>{sleepInsight.hi} min</b> that day on average —
+                      {" "}{Math.abs(sleepInsight.hi - sleepInsight.lo) < 10
+                        ? <>about the same as after shorter nights ({sleepInsight.lo} min). No clear effect yet.</>
+                        : <>versus <b>{sleepInsight.lo} min</b> after shorter ones ({sleepInsight.hi > sleepInsight.lo ? "+" : ""}{sleepInsight.hi - sleepInsight.lo} min).</>}
+                    </div>
+                    <div className="setsub" style={{ marginTop: 6 }}>{sleepInsight.nHi} longer and {sleepInsight.nLo} shorter nights in the last 60 days that had focus sessions.</div>
+                  </>
+                ) : (
+                  <div className="setsub">Log a few more nights and use the timer on those days — this will show how your sleep changes the focus time you get done.</div>
+                )}
               </div>
-              <div className="setrow">
-                <div><div className="setlbl">Wake time</div><div className="setsub">Aim to be up by</div></div>
-                <input type="time" className="inp" value={S.targetWake} onChange={(e) => setS({ targetWake: e.target.value })} aria-label="Target wake time" />
+
+              <div className="panel">
+                <h3>Target schedule</h3>
+                <div className="setrow">
+                  <div><div className="setlbl">Bedtime</div><div className="setsub">Aim to be asleep by</div></div>
+                  <input type="time" className="inp" value={S.targetBed} onChange={(e) => setS({ targetBed: e.target.value })} aria-label="Target bedtime" />
+                </div>
+                <div className="setrow">
+                  <div><div className="setlbl">Wake time</div><div className="setsub">Aim to be up by</div></div>
+                  <input type="time" className="inp" value={S.targetWake} onChange={(e) => setS({ targetWake: e.target.value })} aria-label="Target wake time" />
+                </div>
+                <div className="setsub" style={{ marginTop: 8 }}>Target: {targetHours.toFixed(1)} h a night</div>
               </div>
-              <div className="setsub" style={{ marginTop: 8 }}>Target reserve: {targetHours.toFixed(1)}h a night</div>
             </div>
           </>
         )}
@@ -2397,7 +2823,7 @@ export default function Calibre() {
             </div>
 
             <div className="panel">
-              <h3>Sleep vs next-day focus</h3>
+              <h3>Sleep vs that day's focus</h3>
               {rangeStats.corr.n >= 3 ? (
                 <div style={{ display: "flex", gap: 24, alignItems: "flex-start", flexWrap: "wrap" }}>
                   <div>
@@ -2407,12 +2833,12 @@ export default function Calibre() {
                     </div>
                   </div>
                   <div style={{ flex: 1, minWidth: 180 }}>
-                    <div className="setsub">Each point is one night's sleep against the focus minutes logged the next day ({rangeStats.corr.n} nights compared).</div>
+                    <div className="setsub">Each point is one night's sleep against the focus minutes logged on the day that night led into ({rangeStats.corr.n} nights compared).</div>
                     <div className="setlbl" style={{ marginTop: 10, fontSize: 13 }}>{corrLabel(rangeStats.corr.r)}</div>
                   </div>
                 </div>
               ) : (
-                <div className="empty" style={{ padding: "12px 0" }}>Log a few more nights of sleep to see whether it tracks with your focus the next day.</div>
+                <div className="empty" style={{ padding: "12px 0" }}>Log a few more nights of sleep to see whether it tracks with your focus that day.</div>
               )}
             </div>
           </>
@@ -2447,7 +2873,7 @@ export default function Calibre() {
               <div className="setrow">
                 <div>
                   <div className="setlbl">Reminders</div>
-                  <div className="setsub">Wind-down 30 min before target bedtime · due-entry nudge in the morning. Works while the app is open.</div>
+                  <div className="setsub">Wind-down 30 min before target bedtime · "log your night" nudge after you wake up · due-entry nudge in the morning. Works while the app is open.</div>
                 </div>
                 <button className={`toggle ${S.reminders ? "on" : ""}`} onClick={toggleReminders}
                   role="switch" aria-checked={S.reminders} aria-label="Reminders" />
@@ -2609,45 +3035,6 @@ export default function Calibre() {
           <button onClick={undoNow}>Undo</button>
         </div>
       )}
-    </div>
-  );
-}
-
-/* ============ Reserve gauge ============ */
-function ReserveGauge({ avg, target }) {
-  const pct = Math.min(avg / 9, 1);
-  const r = 82, cx = 110, cy = 110;
-  const start = -220, sweep = 260;
-  const toXY = (deg) => [cx + r * Math.cos((deg * Math.PI) / 180), cy + r * Math.sin((deg * Math.PI) / 180)];
-  const [sx, sy] = toXY(start);
-  const [ex, ey] = toXY(start + sweep);
-  const [fx, fy] = toXY(start + sweep * pct);
-  const large = sweep * pct > 180 ? 1 : 0;
-  const ticks = [];
-  for (let i = 0; i <= 9; i++) {
-    const deg = start + (sweep * i) / 9;
-    const [x1, y1] = [cx + (r + 4) * Math.cos((deg * Math.PI) / 180), cy + (r + 4) * Math.sin((deg * Math.PI) / 180)];
-    const [x2, y2] = [cx + (r + 12) * Math.cos((deg * Math.PI) / 180), cy + (r + 12) * Math.sin((deg * Math.PI) / 180)];
-    ticks.push(<line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--steel)" strokeWidth="1.5" />);
-  }
-  const targetPct = target != null ? Math.min(target / 9, 1) : null;
-  let targetMark = null;
-  if (targetPct != null) {
-    const deg = start + sweep * targetPct;
-    const [x1, y1] = [cx + (r - 7) * Math.cos((deg * Math.PI) / 180), cy + (r - 7) * Math.sin((deg * Math.PI) / 180)];
-    const [x2, y2] = [cx + (r + 7) * Math.cos((deg * Math.PI) / 180), cy + (r + 7) * Math.sin((deg * Math.PI) / 180)];
-    targetMark = <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--jade)" strokeWidth="3" strokeLinecap="round" />;
-  }
-  return (
-    <div className="gauge-wrap">
-      <svg viewBox="0 0 220 200" width="300" height="270" style={{ maxWidth: "80vw" }} role="img" aria-label={`Average sleep over 7 days: ${avg.toFixed(1)} hours, target ${target?.toFixed(1)} hours`}>
-        {ticks}
-        <path d={`M ${sx} ${sy} A ${r} ${r} 0 1 1 ${ex} ${ey}`} fill="none" stroke="var(--steel)" strokeWidth="11" strokeLinecap="round" />
-        {pct > 0 && <path d={`M ${sx} ${sy} A ${r} ${r} 0 ${large} 1 ${fx} ${fy}`} fill="none" stroke="var(--brass)" strokeWidth="11" strokeLinecap="round" />}
-        {targetMark}
-        <text x={cx} y={cy - 4} textAnchor="middle" style={{ fontFamily: "'IBM Plex Mono',monospace", fontSize: 26, fill: "var(--ivory)" }}>{avg.toFixed(1)}h</text>
-        <text x={cx} y={cy + 18} textAnchor="middle" style={{ fontSize: 10, fill: "var(--slate)", letterSpacing: ".08em" }}>AVG RESERVE / 7D</text>
-      </svg>
     </div>
   );
 }

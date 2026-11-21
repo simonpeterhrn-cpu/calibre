@@ -42,6 +42,8 @@ Flows worth driving:
   `migrate()` fills every other field from defaults.
 - Date-dependent features (Planning, Programme phases, reminders): freeze the clock
   before `goto` with `await page.clock.install({ time: new Date("2026-11-15T12:00:00") })`.
+  To test "the next morning" with the same data, take `await ctx.storageState()` and open a
+  new context with `{ storageState }` and a later `clock.install` time.
 
 ## Gotchas
 
