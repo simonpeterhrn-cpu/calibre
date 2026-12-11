@@ -32,6 +32,13 @@ const DAY = 86400000;
 const dateStr = (ms) => new Date(ms).toLocaleDateString("sv-SE");
 const todayStr = () => dateStr(Date.now());
 
+/* nuit: deep blue over the animated gradient (default) · ciel: light ·
+   noir: flat black and greys, no gradient. chrome = browser UI colour. */
+const THEMES = {
+  nuit: { label: "Nuit", desc: "deep blue", chrome: "#020d2e" },
+  ciel: { label: "Ciel", desc: "light", chrome: "#cfe2f1" },
+  noir: { label: "Noir", desc: "black", chrome: "#191919" },
+};
 const DEFAULT_SETTINGS = { work: 25, break: 5, longBreak: 15, cycles: 4, sound: true, autoBreak: true, autoWork: false, targetBed: "23:00", targetWake: "07:00", reminders: false, theme: "nuit" };
 
 /* palette for user-defined projects — hues that sit well on the deep blue */
@@ -515,11 +522,6 @@ function chime() {
 }
 
 /* ---------- small helpers ---------- */
-const PRIORITY = {
-  high: { label: "High", color: "var(--crimson)" },
-  med: { label: "Med", color: "var(--brass)" },
-  low: { label: "Low", color: "var(--slate)" },
-};
 const fmtDue = (ds) => {
   const [y, m, d] = ds.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
@@ -540,9 +542,6 @@ const NAV = [
    data.programDone and syncs like everything else. */
 const ECRITS_2028 = "2028-04-17"; // ≈ start of the écrits (X / Centrale window)
 const DRIVE_URL = "https://drive.google.com/drive/folders/1iKNEdPotIdQS13Adu0zUHkFUPV9JWkYX?usp=drive_link";
-const POLY_LLG_URL = "https://miqmacs.fr/docLLG.pdf";      // « Mathématiques : du lycée aux CPGE » (LLG & Henri-IV)
-const POLY_LLG_CORR_URL = "https://miqmacs.fr/docLLGc.pdf"; // correction du poly, même plan
-const QCM_URL = "https://qcm.miqmacs.fr";                   // modules QCM d'auto-évaluation
 const PROGRAM = [
   {
     id: "p0", title: "Summer 2026 — the launch ramp", period: ["2026-07-01", "2026-08-31"],
@@ -1354,10 +1353,10 @@ export default function Calibre() {
 
   /* apply theme to the page chrome (backdrop + browser UI color) */
   useEffect(() => {
-    const theme = S.theme === "ciel" ? "ciel" : "nuit";
+    const theme = THEMES[S.theme] ? S.theme : "nuit";
     document.body.dataset.calTheme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = theme === "ciel" ? "#cfe2f1" : "#020d2e";
+    if (meta) meta.content = THEMES[theme].chrome;
   }, [S.theme]);
 
   /* Anki → habit: once the day's queue is finished (nothing due, something
@@ -2124,7 +2123,7 @@ export default function Calibre() {
   }[syncState];
 
   return (
-    <div className={`root ${S.theme === "ciel" ? "t-ciel" : "t-nuit"}`}>
+    <div className={`root t-${THEMES[S.theme] ? S.theme : "nuit"}`}>
       <style>{`
         .root{
           font-family:'IBM Plex Sans',sans-serif;background:transparent;color:var(--ivory);
@@ -2158,8 +2157,24 @@ export default function Calibre() {
           --heat3:rgba(14,138,116,0.7);--heat4:#0e8a74;
           --shadow:0 2px 14px rgba(10,50,90,0.08);
         }
+        /* ---- theme Noir (black, monochrome) ---- */
+        .root.t-noir{
+          --brass:#ededed;--brass-lo:#c9c9c9;--on-accent:#141414;
+          --anthracite:#1e1e1e;--steel:rgba(255,255,255,0.09);--steel-strong:rgba(255,255,255,0.24);
+          --case:rgba(255,255,255,0.8);
+          --crimson:#e5484d;--jade:#d6d6d6;--ivory:#ececec;--slate:#8c8c8c;
+          --surface:#202020;--surface-2:#262626;
+          --nav-bg:#151515;--main-bg:#191919;
+          --row-line:rgba(255,255,255,0.06);--toast-bg:#242424;--opt-bg:#1f1f1f;
+          --tint-a:rgba(255,255,255,0.04);--tint-b:rgba(255,255,255,0.08);--tint-c:rgba(255,255,255,0.14);
+          --heat0:rgba(255,255,255,0.06);--heat1:rgba(255,255,255,0.22);--heat2:rgba(255,255,255,0.42);
+          --heat3:rgba(255,255,255,0.68);--heat4:#f2f2f2;
+          --shadow:none;
+        }
+        .root.t-noir .main{backdrop-filter:none;-webkit-backdrop-filter:none;}
         /* fond de page selon le thème (éléments hors .root) */
-        body[data-cal-theme="ciel"] .cal-gradient{display:none;}
+        body[data-cal-theme="ciel"] .cal-gradient,body[data-cal-theme="noir"] .cal-gradient{display:none;}
+        body[data-cal-theme="noir"] .cal-backdrop{background:#191919 !important;}
         body[data-cal-theme="ciel"] .cal-backdrop{
           background:
             radial-gradient(120% 90% at 80% 5%, #bcd8ee 0%, rgba(188,216,238,0) 60%),
@@ -2241,7 +2256,8 @@ export default function Calibre() {
         .inp:focus-visible{outline:2px solid var(--brass);outline-offset:1px;}
         select.inp{cursor:pointer;}
         select.inp option{background:var(--opt-bg);color:var(--ivory);}
-        .t-nuit input[type="date"].inp,.t-nuit input[type="time"].inp{color-scheme:dark;}
+        .t-nuit input[type="date"].inp,.t-nuit input[type="time"].inp,
+        .t-noir input[type="date"].inp,.t-noir input[type="time"].inp{color-scheme:dark;}
         .t-ciel input[type="date"].inp,.t-ciel input[type="time"].inp{color-scheme:light;}
         .addbtn{background:var(--brass);border:none;color:var(--on-accent);padding:0 20px;border-radius:8px;
           font-weight:600;cursor:pointer;font-family:inherit;min-height:38px;}
@@ -2368,6 +2384,7 @@ export default function Calibre() {
         .toggle::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;
           background:var(--ivory);transition:.2s;}
         .toggle.on::after{left:23px;}
+        .t-noir .toggle.on::after{background:var(--on-accent);}
         .notes{width:100%;min-height:110px;background:var(--surface-2);border:1px solid var(--steel);
           color:var(--ivory);border-radius:10px;padding:14px;font-family:inherit;font-size:13px;resize:vertical;line-height:1.6;}
         .notes::placeholder{color:var(--slate);}
@@ -2526,6 +2543,18 @@ export default function Calibre() {
         .mcell.today .mday{background:var(--brass);color:var(--on-accent);}
         .mcell .cal-pill{font-size:10px;padding:2px 5px;}
         .mmore{font-size:9.5px;color:var(--brass);font-family:'IBM Plex Mono',monospace;margin-top:auto;}
+        .qlink{display:flex;align-items:center;gap:12px;padding:13px 16px;margin-bottom:14px;border-radius:11px;
+          background:var(--surface);border:1px solid var(--steel);color:var(--ivory);text-decoration:none;
+          box-shadow:var(--shadow);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);}
+        .qlink:hover{border-color:var(--brass);}
+        .qlink:focus-visible{outline:2px solid var(--brass);outline-offset:2px;}
+        .qlink-ic{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+          background:var(--tint-b);color:var(--brass);flex-shrink:0;}
+        .qlink-t{font-size:14px;font-weight:500;display:block;}
+        .qlink-go{color:var(--slate);font-size:15px;}
+        .theme-pick{display:flex;gap:7px;flex-wrap:wrap;}
+        .theme-sw{width:12px;height:12px;border-radius:50%;display:inline-block;margin-right:7px;vertical-align:-1px;
+          border:1px solid rgba(128,128,128,.5);}
         .plantag{font-size:10px;font-family:'IBM Plex Mono',monospace;color:var(--brass);background:none;border:none;padding:0;cursor:pointer;}
         .plantag:hover{text-decoration:underline;}
         .modal-bg{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;}
@@ -2637,6 +2666,16 @@ export default function Calibre() {
                 </div>
               </div>
               <div className="today-side">
+                <a className="qlink" href={DRIVE_URL} target="_blank" rel="noreferrer">
+                  <span className="qlink-ic" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M8.3 3h7.4l6.3 11-3.7 6.4L12 9.4zm-1.2 2.1 3.7 6.4L4.4 22 .7 15.6zM9.8 15.6h12.5L18.6 22H6.1z" /></svg>
+                  </span>
+                  <span className="lbody">
+                    <span className="qlink-t">Google Drive</span>
+                    <span className="setsub" style={{ display: "block" }}>Handouts, DS and summary sheets</span>
+                  </span>
+                  <span className="qlink-go" aria-hidden="true">↗</span>
+                </a>
                 {sleepMode !== "done" && renderSleepPanel()}
                 <div className="panel" style={{ borderColor: "var(--steel-strong)" }}>
                   <h3>Programme · {currentWeek ? currentWeek.title : currentPhase.title.split("—")[0].trim()}</h3>
@@ -2950,42 +2989,8 @@ export default function Calibre() {
               <h3>Toolkit</h3>
               <div className="drow">
                 <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}>Ellipses — Maths MPSI/MP2I, 6th edition (Prépas Sciences)</div>
-                  <div className="setsub">Per chapter: course summary → methods → True/False → exercises. The quick exercises every morning.</div>
-                </div>
-              </div>
-              <div className="drow">
-                <div className="lbody">
                   <div className="llabel" style={{ fontSize: 13 }}><a href={DRIVE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>The prépa Drive ↗</a></div>
                   <div className="setsub">Handouts, DS and summary sheets — one folder per chapter, filed the same day.</div>
-                </div>
-              </div>
-              <div className="drow">
-                <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}>
-                    <a href={POLY_LLG_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>Louis-le-Grand handout ↗</a>
-                    {" · "}
-                    <a href={POLY_LLG_CORR_URL} target="_blank" rel="noreferrer" style={{ color: "var(--slate)" }}>solutions ↗</a>
-                  </div>
-                  <div className="setsub">"Mathématiques : du lycée aux CPGE" (LLG & Henri-IV) — this summer's work, every exercise written up neatly. Look at the solutions after trying, never before.</div>
-                </div>
-              </div>
-              <div className="drow">
-                <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}><a href={QCM_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>Self-assessment quizzes (QCM) ↗</a></div>
-                  <div className="setsub">The teacher's QCM modules — terminale level: the check-up of the first two weeks, every gap found then filled.</div>
-                </div>
-              </div>
-              <div className="drow">
-                <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}>The 3 set works of the French-philosophy syllabus</div>
-                  <div className="setsub">Active reading: pencil in hand, quotation notebook sorted by theme, one synthesis sheet per work. One work ≈ 2 weeks.</div>
-                </div>
-              </div>
-              <div className="drow">
-                <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}>Physics — terminale notes & past papers</div>
-                  <div className="setsub">Your notes from the year + bac papers (in the Drive): two weeks of consolidation, then the MPSI syllabus (oscillator, circuits, optics, signals) from week 3.</div>
                 </div>
               </div>
               <button className="quiet" onClick={adoptRhythm}>Adopt the prépa rhythm (projects + habits)</button>
@@ -3382,11 +3387,19 @@ export default function Calibre() {
               </div>
               <div className="setrow">
                 <div>
-                  <div className="setlbl">Light theme "Ciel"</div>
-                  <div className="setsub">Sky-blue background, light panels — easier to read in daylight. The Nuit theme stays the default.</div>
+                  <div className="setlbl">Theme</div>
+                  <div className="setsub">Nuit: deep blue over the moving gradient · Ciel: light, easier in daylight · Noir: flat black and greys.</div>
                 </div>
-                <button className={`toggle ${S.theme === "ciel" ? "on" : ""}`} onClick={() => setS({ theme: S.theme === "ciel" ? "nuit" : "ciel" })}
-                  role="switch" aria-checked={S.theme === "ciel"} aria-label="Light Ciel theme" />
+                <div className="theme-pick" role="radiogroup" aria-label="Theme">
+                  {Object.entries(THEMES).map(([k, th]) => {
+                    const on = (THEMES[S.theme] ? S.theme : "nuit") === k;
+                    return (
+                      <button key={k} className={`chip ${on ? "on" : ""}`} role="radio" aria-checked={on} onClick={() => setS({ theme: k })}>
+                        <span className="theme-sw" style={{ background: th.chrome }} aria-hidden="true" />{th.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
