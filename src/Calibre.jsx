@@ -51,6 +51,7 @@ const emptyData = () => ({
   notes: "",
   projects: DEFAULT_PROJECTS.map((p) => ({ ...p })),
   programDone: {}, // program item id -> true
+  blocks: [], // calendar: {id, date, start "HH:MM", dur (min), label, project, taskId, done}
 });
 
 /* bring data written by older versions of the app up to the current shape */
@@ -62,6 +63,7 @@ function migrate(d) {
     out.projects = DEFAULT_PROJECTS.map((p) => ({ ...p }));
   }
   if (!out.programDone || typeof out.programDone !== "object") out.programDone = {};
+  if (!Array.isArray(out.blocks)) out.blocks = [];
   if (!out.sleepPending || typeof out.sleepPending !== "object" || !out.sleepPending.bed) out.sleepPending = null;
   /* sleepLog used to be date -> hours (a plain number); now it's
      date -> {bed, wake, hours} so bedtime/wake-time can be logged too */
@@ -78,11 +80,12 @@ function migrate(d) {
 function demoData() {
   const d = emptyData();
   const now = Date.now();
-  d.tasks = [
-    { id: "t1", label: "Reply to marketplace authentication query", done: false, priority: "high", project: "Resale", due: todayStr(), est: 2, created: now },
-    { id: "t2", label: "Photograph new piece for listing", done: false, priority: "med", project: "Studio", due: null, est: 3, created: now },
-    { id: "t3", label: "Send courier dispute follow-up", done: true, priority: "high", project: "Admin", due: null, created: now, doneAt: now },
-    { id: "t4", label: "Prep course slides", done: false, priority: "low", project: "Teaching", due: null, created: now },
+  const tomorrow = dateStr(now + DAY);
+  d.blocks = [
+    { id: "b1", date: todayStr(), start: "09:00", dur: 60, label: "Reply to marketplace authentication query", project: "Resale", taskId: null, done: true },
+    { id: "b2", date: todayStr(), start: "14:00", dur: 90, label: "Photograph new piece for listing", project: "Studio", taskId: null, done: false },
+    { id: "b3", date: tomorrow, start: "10:00", dur: 60, label: "Send courier dispute follow-up", project: "Admin", taskId: null, done: false },
+    { id: "b4", date: tomorrow, start: "15:00", dur: 120, label: "Prep course slides", project: "Teaching", taskId: null, done: false },
   ];
   const patterns = [
     [1, 1, 1, 1, 0, 1, 1],
@@ -376,7 +379,7 @@ function useStore() {
 const ANKI_KEY = "calibre:anki:v1";
 const ANKI_MARK_KEY = "calibre:anki:marked";
 const ANKI_URL = "http://127.0.0.1:8765";
-const ANKI_DOWN = "Anki injoignable. Vérifie que Anki (ordinateur) est ouvert avec AnkiConnect, que l'adresse de Calibre figure dans la config de l'add-on, et que le navigateur autorise l'accès au réseau local pour ce site (icône à gauche de l'adresse → Paramètres du site).";
+const ANKI_DOWN = "Can’t reach Anki. Check that Anki (desktop) is open with AnkiConnect, that Calibre’s address is in the add-on config, and that the browser allows local-network access for this site (icon left of the address bar → Site settings).";
 
 async function ankiCall(action, params = {}) {
   const ctl = new AbortController();
@@ -486,9 +489,9 @@ function afterRest(S, endedAt, cycle) {
 
 /* Focus time that wasn't a full countdown: a session stopped early, or time
    added by hand afterwards. Counts toward minutes, not toward "sessions". */
-function withFocusTime(d, minutes, { date = todayStr(), taskId = null, partial = false, manual = false } = {}) {
-  const task = d.tasks.find((x) => x.id === taskId);
-  const sess = { date, mode: "work", minutes, taskId, project: task?.project || null, ...(partial ? { partial: true } : {}), ...(manual ? { manual: true } : {}) };
+function withFocusTime(d, minutes, { date = todayStr(), blockId = null, partial = false, manual = false } = {}) {
+  const block = d.blocks.find((x) => x.id === blockId);
+  const sess = { date, mode: "work", minutes, blockId: block ? blockId : null, project: block?.project || null, ...(partial ? { partial: true } : {}), ...(manual ? { manual: true } : {}) };
   return { ...d, focusMinutesTotal: d.focusMinutesTotal + minutes, sessions: [...d.sessions, sess] };
 }
 
@@ -526,7 +529,6 @@ const NAV = [
   { id: "today", label: "Today", icon: "◎" },
   { id: "program", label: "Programme", icon: "✦" },
   { id: "planning", label: "Planning", icon: "▦" },
-  { id: "tasks", label: "Manifest", icon: "≣" },
   { id: "habits", label: "Habits", icon: "⊙" },
   { id: "reserve", label: "Reserve", icon: "◐" },
   { id: "insights", label: "Insights", icon: "◭" },
@@ -543,141 +545,141 @@ const POLY_LLG_CORR_URL = "https://miqmacs.fr/docLLGc.pdf"; // correction du pol
 const QCM_URL = "https://qcm.miqmacs.fr";                   // modules QCM d'auto-évaluation
 const PROGRAM = [
   {
-    id: "p0", title: "Été 2026 — la rampe de lancement", period: ["2026-07-01", "2026-08-31"],
-    focus: "Arriver le 1er septembre avec les automatismes déjà en place. 3–4 h de maths par jour, régulières, plutôt que des journées héroïques.",
+    id: "p0", title: "Summer 2026 — the launch ramp", period: ["2026-07-01", "2026-08-31"],
+    focus: "Arrive on 1 September with the reflexes already in place. 3–4 h of maths a day, steady, rather than heroic one-off days.",
     items: [
-      { id: "p0-llg", label: "Terminer le poly de Louis-le-Grand (transition lycée → MPSI), en rédigeant chaque exercice" },
-      { id: "p0-qcm", label: "Boucler les modules QCM (niveau terminale) en deux semaines — zéro trou en sortant du lycée" },
-      { id: "p0-auto", label: "Automatismes parfaits : dérivées, primitives usuelles, trigonométrie, inégalités classiques — sans hésiter" },
-      { id: "p0-book", label: "Ellipses MPSI : logique & ensembles, calculs algébriques, nombres complexes (cours résumé + exos-minutes)" },
-      { id: "p0-drive", label: "Organiser le Drive : un dossier par chapitre (polys, DS, fiches), pour tout retrouver en 10 secondes" },
-      { id: "p0-fr", label: "Lire activement les 3 œuvres du programme de français-philo — carnet de citations tenu au fil des pages" },
-      { id: "p0-phys", label: "Physique : terminale refichée en deux semaines, puis programme MPSI entamé (oscillateur, circuits, optique, signaux)" },
-      { id: "p0-sleep", label: "Caler le sommeil sur le rythme prépa (23 h – 7 h) deux semaines avant la rentrée" },
+      { id: "p0-llg", label: "Finish the Louis-le-Grand handout (lycée → MPSI transition), writing up every exercise" },
+      { id: "p0-qcm", label: "Complete the QCM modules (terminale level) in two weeks — zero gaps left from lycée" },
+      { id: "p0-auto", label: "Flawless reflexes: derivatives, standard antiderivatives, trigonometry, classic inequalities — without hesitation" },
+      { id: "p0-book", label: "Ellipses MPSI: logic & sets, algebraic calculations, complex numbers (course summary + quick exercises)" },
+      { id: "p0-drive", label: "Organise the Drive: one folder per chapter (handouts, DS, summary sheets), so anything can be found in 10 seconds" },
+      { id: "p0-fr", label: "Actively read the 3 set works of the French-philosophy syllabus — keep a quotation notebook as you go" },
+      { id: "p0-phys", label: "Physics: terminale re-summarised in two weeks, then the MPSI syllabus started (oscillator, circuits, optics, signals)" },
+      { id: "p0-sleep", label: "Shift sleep to the prépa rhythm (23:00 – 07:00) two weeks before term starts" },
     ],
     weeks: [
       {
-        id: "p0w1", title: "S1 — État des lieux terminale", period: ["2026-07-13", "2026-07-19"],
+        id: "p0w1", title: "W1 — Terminale check-up", period: ["2026-07-13", "2026-07-19"],
         items: [
-          { id: "p0w1-m", label: "Maths : modules QCM (niveau terminale) — état des lieux, chaque trou noté ; automatismes quotidiens (dérivées, primitives, trigo)" },
-          { id: "p0w1-p", label: "Physique : refiches mécanique de terminale (cinématique, Newton, mouvement dans un champ) depuis tes cours" },
-          { id: "p0w1-f", label: "Français : ouvrir l'œuvre 1 — lecture crayon en main, carnet de citations démarré" },
-          { id: "p0w1-c", label: "Cadre : « Adopter le rythme prépa » dans l'app, sessions de 25 min sur le projet Maths" },
+          { id: "p0w1-m", label: "Maths: QCM modules (terminale level) — check-up, every gap noted; daily reflexes (derivatives, antiderivatives, trig)" },
+          { id: "p0w1-p", label: "Physics: re-summarise terminale mechanics (kinematics, Newton, motion in a field) from your notes" },
+          { id: "p0w1-f", label: "French: open work 1 — read pencil in hand, quotation notebook started" },
+          { id: "p0w1-c", label: "Setup: “Adopt the prépa rhythm” in the app, 25-minute sessions on the Maths project" },
         ],
       },
       {
-        id: "p0w2", title: "S2 — Boucler la terminale", period: ["2026-07-20", "2026-07-26"],
+        id: "p0w2", title: "W2 — Wrap up terminale", period: ["2026-07-20", "2026-07-26"],
         items: [
-          { id: "p0w2-m", label: "Maths : boucler tous les modules QCM, combler chaque trou repéré ; poly LLG — logique & calcul algébrique" },
-          { id: "p0w2-p", label: "Physique : ondes & électricité de terminale — fiches + 1 sujet de bac en temps limité (annales du Drive)" },
-          { id: "p0w2-f", label: "Français : œuvre 1 jusqu'à la moitié — fiche personnages / thèmes en parallèle" },
+          { id: "p0w2-m", label: "Maths: finish all the QCM modules, fill every gap found; LLG handout — logic & algebraic calculation" },
+          { id: "p0w2-p", label: "Physics: terminale waves & electricity — summary sheets + 1 timed bac paper (past papers in the Drive)" },
+          { id: "p0w2-f", label: "French: work 1 up to halfway — characters / themes sheet alongside" },
         ],
       },
       {
-        id: "p0w3", title: "S3 — Entrée dans le programme MPSI", period: ["2026-07-27", "2026-08-02"],
+        id: "p0w3", title: "W3 — Into the MPSI syllabus", period: ["2026-07-27", "2026-08-02"],
         items: [
-          { id: "p0w3-m", label: "Maths MPSI : Ellipses ch. 1 — logique, ensembles, applications (cours résumé + exos) ; poly LLG — trigonométrie" },
-          { id: "p0w3-p", label: "Physique MPSI : l'oscillateur harmonique (cours du Drive) — premier chapitre du programme" },
-          { id: "p0w3-f", label: "Français : terminer l'œuvre 1 — fiche de synthèse, 10 citations sues" },
+          { id: "p0w3-m", label: "MPSI maths: Ellipses ch. 1 — logic, sets, maps (course summary + exercises); LLG handout — trigonometry" },
+          { id: "p0w3-p", label: "MPSI physics: the harmonic oscillator (course in the Drive) — first chapter of the syllabus" },
+          { id: "p0w3-f", label: "French: finish work 1 — synthesis sheet, 10 quotations learnt" },
         ],
       },
       {
-        id: "p0w4", title: "S4 — Calculs & circuits", period: ["2026-08-03", "2026-08-09"],
+        id: "p0w4", title: "W4 — Calculations & circuits", period: ["2026-08-03", "2026-08-09"],
         items: [
-          { id: "p0w4-m", label: "Maths MPSI : calculs algébriques & inégalités (Ellipses) ; poly LLG — dérivation & étude de fonctions" },
-          { id: "p0w4-p", label: "Physique MPSI : circuits électriques (lois de Kirchhoff, dipôles, RC revisité niveau sup)" },
-          { id: "p0w4-f", label: "Français : œuvre 2, première moitié — carnet de citations" },
+          { id: "p0w4-m", label: "MPSI maths: algebraic calculations & inequalities (Ellipses); LLG handout — differentiation & function analysis" },
+          { id: "p0w4-p", label: "MPSI physics: electric circuits (Kirchhoff's laws, dipoles, RC revisited at prépa level)" },
+          { id: "p0w4-f", label: "French: work 2, first half — quotation notebook" },
         ],
       },
       {
-        id: "p0w5", title: "S5 — Complexes & optique", period: ["2026-08-10", "2026-08-16"],
+        id: "p0w5", title: "W5 — Complex numbers & optics", period: ["2026-08-10", "2026-08-16"],
         items: [
-          { id: "p0w5-m", label: "Maths MPSI : nombres complexes (Ellipses — Vrai/Faux + exos) ; poly LLG — primitives & calcul intégral" },
-          { id: "p0w5-p", label: "Physique MPSI : optique géométrique (lois de Descartes, lentilles minces)" },
-          { id: "p0w5-f", label: "Français : terminer l'œuvre 2 — fiche de synthèse" },
+          { id: "p0w5-m", label: "MPSI maths: complex numbers (Ellipses — True/False + exercises); LLG handout — antiderivatives & integration" },
+          { id: "p0w5-p", label: "MPSI physics: geometrical optics (Snell–Descartes laws, thin lenses)" },
+          { id: "p0w5-f", label: "French: finish work 2 — synthesis sheet" },
         ],
       },
       {
-        id: "p0w6", title: "S6 — Fonctions usuelles & signaux", period: ["2026-08-17", "2026-08-23"],
+        id: "p0w6", title: "W6 — Standard functions & signals", period: ["2026-08-17", "2026-08-23"],
         items: [
-          { id: "p0w6-m", label: "Maths MPSI : fonctions usuelles (ln, exp, trigo réciproques) ; poly LLG — suites" },
-          { id: "p0w6-p", label: "Physique MPSI : propagation des signaux & ondes — exos d'application" },
-          { id: "p0w6-f", label: "Français : œuvre 3, première moitié" },
+          { id: "p0w6-m", label: "MPSI maths: standard functions (ln, exp, inverse trig); LLG handout — sequences" },
+          { id: "p0w6-p", label: "MPSI physics: signal & wave propagation — application exercises" },
+          { id: "p0w6-f", label: "French: work 3, first half" },
         ],
       },
       {
-        id: "p0w7", title: "S7 — Rentrée en tête", period: ["2026-08-24", "2026-08-31"],
+        id: "p0w7", title: "W7 — Start term ahead", period: ["2026-08-24", "2026-08-31"],
         items: [
-          { id: "p0w7-m", label: "Maths : reprendre tout ce qui a résisté (poly LLG + Ellipses) — chaque exo raté est refait" },
-          { id: "p0w7-p", label: "Physique : relire toutes les fiches — terminale + chapitres MPSI vus (oscillateur, circuits, optique, signaux)" },
-          { id: "p0w7-f", label: "Français : terminer l'œuvre 3 — relier les 3 œuvres au thème de l'année (plan d'une dissertation)" },
-          { id: "p0w7-r", label: "Sommeil calé 23 h – 7 h, affaires prêtes — et deux vrais jours de repos avant le 1er septembre" },
+          { id: "p0w7-m", label: "Maths: go back over everything that resisted (LLG handout + Ellipses) — every failed exercise is redone" },
+          { id: "p0w7-p", label: "Physics: reread all summary sheets — terminale + MPSI chapters covered (oscillator, circuits, optics, signals)" },
+          { id: "p0w7-f", label: "French: finish work 3 — link the 3 works to the year's theme (essay outline)" },
+          { id: "p0w7-r", label: "Sleep set at 23:00 – 07:00, things ready — and two real days off before 1 September" },
         ],
       },
     ],
   },
   {
-    id: "p1", title: "MPSI, semestre 1 — installer la machine", period: ["2026-09-01", "2027-01-31"],
-    focus: "Le classement pour MP* se joue dès maintenant. La règle d'or : aucun point de cours ne reste flou plus de 48 h.",
+    id: "p1", title: "MPSI, semester 1 — build the machine", period: ["2026-09-01", "2027-01-31"],
+    focus: "The ranking for MP* is decided from now on. The golden rule: no point of the course stays unclear for more than 48 h.",
     items: [
-      { id: "p1-fiche", label: "Relire et refaire le cours le soir même ; une fiche (théorèmes + méthodes) par chapitre" },
-      { id: "p1-kholle", label: "Avant chaque khôlle de maths : Vrai/Faux et erreurs classiques du chapitre dans l'Ellipses" },
-      { id: "p1-ds", label: "Chaque week-end : un problème type DS en temps limité, rédigé comme au concours" },
-      { id: "p1-core", label: "Chapitres cœur maîtrisés : complexes, suites, limites/continuité, dérivabilité, équations différentielles, polynômes, arithmétique" },
-      { id: "p1-rank", label: "Objectif classement : top 10 de la classe aux DS de maths et physique" },
-      { id: "p1-ask", label: "Poser chaque point flou au prof ou en khôlle — la question ne coûte rien, la lacune coûte le concours" },
+      { id: "p1-fiche", label: "Reread and redo the course the same evening; one summary sheet (theorems + methods) per chapter" },
+      { id: "p1-kholle", label: "Before every maths khôlle: the chapter's True/False and classic mistakes in the Ellipses" },
+      { id: "p1-ds", label: "Every weekend: one DS-style problem under timed conditions, written up as in the exam" },
+      { id: "p1-core", label: "Core chapters mastered: complex numbers, sequences, limits/continuity, differentiability, differential equations, polynomials, arithmetic" },
+      { id: "p1-rank", label: "Ranking goal: top 10 of the class in the maths and physics DS" },
+      { id: "p1-ask", label: "Ask about every unclear point, to the teacher or in a khôlle — a question costs nothing, a gap costs the exam" },
     ],
   },
   {
-    id: "p2", title: "MPSI, semestre 2 — sécuriser l'étoile", period: ["2027-02-01", "2027-06-30"],
-    focus: "L'algèbre linéaire est LE juge de paix de la MPSI. La décision MP* tombe en juin sur le classement de l'année.",
+    id: "p2", title: "MPSI, semester 2 — secure the star", period: ["2027-02-01", "2027-06-30"],
+    focus: "Linear algebra is THE decider of MPSI. The MP* decision comes in June, based on the year's ranking.",
     items: [
-      { id: "p2-algebra", label: "Algèbre linéaire à fond : espaces vectoriels, dimension finie, matrices, déterminants — refaits trois fois plutôt qu'une" },
-      { id: "p2-analysis", label: "Analyse : développements limités, intégration sur un segment, séries numériques (début)" },
-      { id: "p2-proba", label: "Probabilités finies + espaces préhilbertiens : ne pas les sacrifier, ils tombent aux concours" },
-      { id: "p2-concours", label: "Sur chaque chapitre terminé : les sujets de concours (écrits, oraux) de l'Ellipses" },
-      { id: "p2-rank", label: "Tenir le classement (top 10) jusqu'aux conseils de juin — c'est le dossier MP*" },
-      { id: "p2-mpstar", label: "Obtenir la MP* de Janson ✦" },
+      { id: "p2-algebra", label: "Linear algebra in depth: vector spaces, finite dimension, matrices, determinants — redone three times rather than once" },
+      { id: "p2-analysis", label: "Analysis: Taylor expansions, integration on a segment, numerical series (start)" },
+      { id: "p2-proba", label: "Finite probability + inner product spaces: don't sacrifice them, they come up in the exams" },
+      { id: "p2-concours", label: "For every finished chapter: the entrance-exam problems (written, oral) in the Ellipses" },
+      { id: "p2-rank", label: "Hold the ranking (top 10) until the June class councils — that's the MP* file" },
+      { id: "p2-mpstar", label: "Get into Janson's MP* ✦" },
     ],
   },
   {
-    id: "p3", title: "Été 2027 — consolider avant l'assaut", period: ["2027-07-01", "2027-08-31"],
-    focus: "Deux vraies semaines de repos, puis révision complète. En MP*, tout va deux fois plus vite : l'avance prise ici est décisive.",
+    id: "p3", title: "Summer 2027 — consolidate before the assault", period: ["2027-07-01", "2027-08-31"],
+    focus: "Two real weeks of rest, then a full review. In MP* everything goes twice as fast: the head start gained here is decisive.",
     items: [
-      { id: "p3-rest", label: "Deux semaines de vraie coupure — le cerveau consolide pendant le repos" },
-      { id: "p3-review", label: "Révision complète MPSI par les fiches ; refaire intégralement les DS ratés de l'année" },
-      { id: "p3-ahead", label: "Prendre de l'avance sur le programme MP : séries, intégrales généralisées, réduction des endomorphismes" },
-      { id: "p3-tipe", label: "Choisir le sujet de TIPE et faire la première bibliographie" },
+      { id: "p3-rest", label: "Two weeks of a real break — the brain consolidates while resting" },
+      { id: "p3-review", label: "Full MPSI review from the summary sheets; completely redo the year's failed DS" },
+      { id: "p3-ahead", label: "Get ahead on the MP syllabus: series, improper integrals, reduction of endomorphisms" },
+      { id: "p3-tipe", label: "Choose the TIPE topic and do the first bibliography" },
     ],
   },
   {
-    id: "p4", title: "MP* — l'année du concours commence", period: ["2027-09-01", "2027-12-31"],
-    focus: "Niveau X/ENS aux khôlles, rythme concours aux écrits. Le TIPE avance chaque semaine, pas « plus tard ».",
+    id: "p4", title: "MP* — the exam year begins", period: ["2027-09-01", "2027-12-31"],
+    focus: "X/ENS level in khôlles, exam pace in written tests. The TIPE moves forward every week, not “later”.",
     items: [
-      { id: "p4-subject", label: "Un sujet de concours (Centrale ou Mines) par semaine, en temps limité, rédigé" },
-      { id: "p4-kholle", label: "Khôlles préparées au niveau X/ENS : planches classiques refaites jusqu'à fluidité" },
-      { id: "p4-fiches", label: "Fiches méthodes transversales : « comment on attaque » chaque grand type de problème" },
-      { id: "p4-tipe", label: "TIPE : expériences/résultats concrets avant décembre" },
+      { id: "p4-subject", label: "One entrance-exam paper (Centrale or Mines) a week, timed and written up" },
+      { id: "p4-kholle", label: "Khôlles prepared at X/ENS level: classic oral problems redone until fluent" },
+      { id: "p4-fiches", label: "Cross-cutting method sheets: “how to attack” each major type of problem" },
+      { id: "p4-tipe", label: "TIPE: concrete experiments/results before December" },
     ],
   },
   {
-    id: "p5", title: "Janvier – avril 2028 — révisions & écrits", period: ["2028-01-01", "2028-04-30"],
-    focus: "Rotation systématique des thèmes, annales en conditions réelles. Les écrits se gagnent sur la régularité de la rédaction.",
+    id: "p5", title: "January – April 2028 — revision & written exams", period: ["2028-01-01", "2028-04-30"],
+    focus: "Systematic rotation of topics, past papers in real conditions. Written exams are won through consistent write-ups.",
     items: [
-      { id: "p5-rotate", label: "Planning de révision en rotation : chaque thème revu au moins deux fois avant avril" },
-      { id: "p5-annales", label: "Annales X-ENS, Centrale, Mines en conditions (durée réelle, sans notes)" },
-      { id: "p5-blancs", label: "Deux sujets blancs par semaine, corrigés à fond : chaque point perdu est compris" },
-      { id: "p5-ecrits", label: "Écrits 2028 ✦ — arriver reposé : les derniers jours, on dort, on ne bachote plus" },
+      { id: "p5-rotate", label: "Rotating revision schedule: every topic reviewed at least twice before April" },
+      { id: "p5-annales", label: "X-ENS, Centrale, Mines past papers in exam conditions (real duration, no notes)" },
+      { id: "p5-blancs", label: "Two mock papers a week, corrected thoroughly: every lost point is understood" },
+      { id: "p5-ecrits", label: "2028 written exams ✦ — arrive rested: in the last days, sleep, no more cramming" },
     ],
   },
   {
-    id: "p6", title: "Mai – juillet 2028 — les oraux", period: ["2028-05-01", "2028-07-31"],
-    focus: "L'oral est un sport : une planche par jour, à voix haute, au tableau. C'est ici que l'X et CentraleSupélec se départagent.",
+    id: "p6", title: "May – July 2028 — the orals", period: ["2028-05-01", "2028-07-31"],
+    focus: "The oral is a sport: one problem a day, out loud, at the board. This is where X and CentraleSupélec are decided.",
     items: [
-      { id: "p6-planches", label: "Une planche d'oral par jour (X, CS) : parler en travaillant, gérer le tableau" },
-      { id: "p6-ads", label: "Préparer l'ADS et l'oral de TIPE : exposé rodé, questions anticipées" },
-      { id: "p6-pace", label: "Après les admissibilités : caler les cadences sur les écoles obtenues" },
-      { id: "p6-goal", label: "Intégrer l'X ou CentraleSupélec ✦✦" },
+      { id: "p6-planches", label: "One oral problem a day (X, CS): talk while you work, manage the board" },
+      { id: "p6-ads", label: "Prepare the ADS and the TIPE oral: polished presentation, questions anticipated" },
+      { id: "p6-pace", label: "After the admissibility results: set the pace for the schools obtained" },
+      { id: "p6-goal", label: "Get into X or CentraleSupélec ✦✦" },
     ],
   },
 ];
@@ -733,45 +735,47 @@ const COLLES_RAW = [
    Maths DS are the pink Fridays (the calendar prints "M#" on the Saturday
    after them). No exam times are given on the calendar, so none are shown. */
 const DS_RAW = [
-  ["2026-09-25", "maths", "DS Maths n°1"],
-  ["2026-10-03", "physique", "DS Physique n°1"],
-  ["2026-10-15", "si", "Info"],
-  ["2026-10-16", "maths", "DS Maths n°2"],
-  ["2026-11-07", "physique", "DS Physique n°2"],
-  ["2026-11-14", "si", "DS SI"],
-  ["2026-11-20", "maths", "DS Maths n°3"],
-  ["2026-11-28", "francais", "DS Français"],
-  ["2026-12-05", "physique", "DS Physique n°3"],
-  ["2026-12-11", "maths", "DS Maths n°4"],
-  ["2027-01-09", "si", "DS SI"],
-  ["2027-01-16", "physique", "DS Physique n°4"],
-  ["2027-01-22", "maths", "DS Maths n°5"],
-  ["2027-01-26", "anglais", "LV1"],
-  ["2027-02-06", "physique", "DS Physique n°5"],
-  ["2027-02-26", "maths", "DS Maths n°6"],
-  ["2027-03-06", "anglais", "LV1"],
-  ["2027-03-13", "physique", "DS Physique n°6"],
-  ["2027-03-20", "si", "DS SI / Info"],
-  ["2027-03-26", "maths", "DS Maths n°7"],
-  ["2027-04-03", "francais", "DS Français"],
-  ["2027-04-24", "physique", "DS Physique n°7"],
-  ["2027-05-03", "autre", "Jour marqué — à préciser"],
-  ["2027-05-14", "maths", "DS Maths n°8"],
-  ["2027-05-22", "si", "DS SI / Info"],
-  ["2027-05-28", "francais", "DS Français"],
-  ["2027-05-29", "physique", "DS Physique n°8"],
-  ["2027-06-04", "maths", "DS Maths n°9"],
-  ["2027-06-12", "physique", "DS Physique n°9"],
+  ["2026-09-25", "maths", "Maths DS #1"],
+  ["2026-10-03", "physique", "Physics DS #1"],
+  ["2026-10-15", "si", "CS test"],
+  ["2026-10-16", "maths", "Maths DS #2"],
+  ["2026-11-07", "physique", "Physics DS #2"],
+  ["2026-11-14", "si", "SI DS"],
+  ["2026-11-20", "maths", "Maths DS #3"],
+  ["2026-11-28", "francais", "French DS"],
+  ["2026-12-05", "physique", "Physics DS #3"],
+  ["2026-12-11", "maths", "Maths DS #4"],
+  ["2027-01-09", "si", "SI DS"],
+  ["2027-01-16", "physique", "Physics DS #4"],
+  ["2027-01-22", "maths", "Maths DS #5"],
+  ["2027-01-26", "anglais", "English test (LV1)"],
+  ["2027-02-06", "physique", "Physics DS #5"],
+  ["2027-02-26", "maths", "Maths DS #6"],
+  ["2027-03-06", "anglais", "English test (LV1)"],
+  ["2027-03-13", "physique", "Physics DS #6"],
+  ["2027-03-20", "si", "SI / CS DS"],
+  ["2027-03-26", "maths", "Maths DS #7"],
+  ["2027-04-03", "francais", "French DS"],
+  ["2027-04-24", "physique", "Physics DS #7"],
+  ["2027-05-03", "autre", "Marked day — to be confirmed"],
+  ["2027-05-14", "maths", "Maths DS #8"],
+  ["2027-05-22", "si", "SI / CS DS"],
+  ["2027-05-28", "francais", "French DS"],
+  ["2027-05-29", "physique", "Physics DS #8"],
+  ["2027-06-04", "maths", "Maths DS #9"],
+  ["2027-06-12", "physique", "Physics DS #9"],
 ];
+/* fr: the project name the subject had before the app went English, so
+   projects created back then are still matched */
 const SUBJECTS = {
-  maths: { label: "Maths", color: "var(--brass)" },
-  physique: { label: "Physique", color: "#a98bff" },
-  anglais: { label: "Anglais", color: "#e8a93a" },
-  francais: { label: "Français", color: "var(--jade)" },
-  si: { label: "SI / Info", color: "#5f8fe8" },
-  autre: { label: "À préciser", color: "var(--slate)" },
+  maths: { label: "Maths", fr: "Maths", color: "var(--brass)" },
+  physique: { label: "Physics", fr: "Physique", color: "#a98bff" },
+  anglais: { label: "English", fr: "Anglais", color: "#e8a93a" },
+  francais: { label: "French", fr: "Français", color: "var(--jade)" },
+  si: { label: "SI / CS", fr: "SI / Info", color: "#5f8fe8" },
+  autre: { label: "TBC", fr: "", color: "var(--slate)" },
 };
-const COLLE_TITLE = { maths: "Khôlle de maths", physique: "Khôlle de physique", anglais: "Khôlle d'anglais" };
+const COLLE_TITLE = { maths: "Maths khôlle", physique: "Physics khôlle", anglais: "English khôlle" };
 
 const addDaysStr = (ds, n) => {
   const [y, m, d] = ds.split("-").map(Number);
@@ -785,33 +789,23 @@ const dayDiff = (a, b) => {
   const [ay, am, ad] = a.split("-").map(Number), [by, bm, bd] = b.split("-").map(Number);
   return Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / DAY);
 };
-const frDay = (ds) => {
-  const [y, m, d] = ds.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
-  return {
-    wd: dt.toLocaleDateString("fr-FR", { weekday: "short" }).replace(".", ""),
-    day: d,
-    mon: dt.toLocaleDateString("fr-FR", { month: "short" }).replace(".", ""),
-    long: dt.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }),
-  };
-};
-/* English labels for the Reserve / Habits tabs (their copy is English) */
+/* day labels: { wd: "Mon", day: 14, mon: "Dec", long: "14 December" } */
 const enDay = (ds) => {
   const [y, m, d] = ds.split("-").map(Number);
   const dt = new Date(y, m - 1, d);
   return {
     wd: dt.toLocaleDateString("en-GB", { weekday: "short" }),
     day: d,
+    mon: dt.toLocaleDateString("en-GB", { month: "short" }),
     long: dt.toLocaleDateString("en-GB", { day: "numeric", month: "long" }),
   };
 };
-const frTime = (hm) => (hm.endsWith(":00") ? hm.slice(0, 2).replace(/^0/, "") + "h" : hm.replace(":", "h"));
-/* "Aujourd'hui" / "Demain" / "ven. 20 nov" */
+/* "Today" / "Tomorrow" / "Fri 20 Nov" */
 const relDayLabel = (ds, today) => {
   const n = dayDiff(ds, today);
-  if (n === 0) return "Aujourd'hui";
-  if (n === 1) return "Demain";
-  const f = frDay(ds);
+  if (n === 0) return "Today";
+  if (n === 1) return "Tomorrow";
+  const f = enDay(ds);
   return `${f.wd} ${f.day} ${f.mon}`;
 };
 const evTitle = (e) => (e.kind === "colle" ? COLLE_TITLE[e.subj] : e.label);
@@ -824,6 +818,39 @@ const AGENDA = [
   })),
   ...DS_RAW.map(([date, subj, label], i) => ({ id: `d${i}`, kind: "ds", subj, date, label })),
 ].sort((a, b) => (a.date + (a.time || "00:00")).localeCompare(b.date + (b.time || "00:00")));
+
+/* ======================= CALENDAR (Planning) =======================
+   User time blocks live in data.blocks and sync. Khôlles and DS come from
+   the static AGENDA above and are drawn read-only on top of them. */
+const CAL_START = 7;   // first hour shown
+const CAL_END = 24;    // grid ends at midnight
+const COLLE_MIN = 60;  // a khôlle takes about an hour
+const DUR_CHOICES = [30, 60, 90, 120, 180, 240];
+const fmtHM = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const fmtLen = (min) => { const h = Math.floor(min / 60), m = min % 60; return min < 60 ? `${min} min` : m ? `${h}h ${m}m` : `${h}h`; };
+const toHM = (min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+/* side-by-side lanes for overlapping items: [{s, e, ...}] -> adds lane / lanes */
+function layoutDay(items) {
+  const sorted = [...items].sort((a, b) => a.s - b.s || b.e - a.e);
+  const out = [];
+  let cluster = [], end = -1;
+  const flush = () => {
+    const n = Math.max(...cluster.map((x) => x.lane)) + 1;
+    cluster.forEach((x) => { x.lanes = n; });
+    cluster = [];
+  };
+  for (const it of sorted) {
+    if (cluster.length && it.s >= end) { flush(); end = -1; }
+    const used = new Set(cluster.filter((c) => c.e > it.s).map((c) => c.lane));
+    let lane = 0;
+    while (used.has(lane)) lane++;
+    const x = { ...it, lane };
+    cluster.push(x); out.push(x);
+    end = Math.max(end, it.e);
+  }
+  if (cluster.length) flush();
+  return out;
+}
 
 /* ======================= DIAL ======================= */
 /* Composition borrowed from minimalist pairing dials (Wove): a large
@@ -1040,6 +1067,20 @@ export default function Calibre() {
   const [insightRange, setInsightRange] = useState(7);
   const [planFilter, setPlanFilter] = useState("all"); // all | colle | ds
   const [showPast, setShowPast] = useState(false);
+  const [calView, setCalView] = useState(() => {
+    try { const v = localStorage.getItem("calibre:calview"); return ["week", "weekend", "month", "list"].includes(v) ? v : "week"; } catch { return "week"; }
+  }); // week | weekend | month | list
+  /* hour-row height: the whole 7h–24h grid fits the window, no inner scroll */
+  const fitHourPx = () => Math.max(26, Math.min(46, Math.floor((window.innerHeight - 170) / (CAL_END - CAL_START))));
+  const [HOUR_PX, setHourPx] = useState(fitHourPx);
+  useEffect(() => {
+    const onResize = () => setHourPx(fitHourPx());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const [calAnchor, setCalAnchor] = useState(todayStr); // any day inside the period on screen
+  const [blockEd, setBlockEd] = useState(null); // calendar block being created / edited
+  const dragRef = useRef(null); // {blockId | taskId, grab: px from the block's top}
 
   /* ---------------- timer: timestamp-based, throttle-proof --------------- */
   const [timer, setTimer] = useState(loadTimer);
@@ -1068,6 +1109,14 @@ export default function Calibre() {
     return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
   }, [timer.running]);
 
+  /* the calendar's "now" line and today's blocks move with the clock even
+     when the timer is idle */
+  useEffect(() => {
+    if (timer.running || (tab !== "planning" && tab !== "today")) return;
+    const id = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(id);
+  }, [tab, timer.running]);
+
   /* countdown in the tab title while running */
   useEffect(() => {
     if (timer.running) {
@@ -1093,8 +1142,8 @@ export default function Calibre() {
     }
     if (timer.mode === "work") {
       if (data) {
-        const task = data.tasks.find((x) => x.id === activeTask);
-        const sess = { date: todayStr(), mode: "work", minutes: S.work, taskId: activeTask, project: task?.project || null };
+        const block = data.blocks.find((x) => x.id === activeTask);
+        const sess = { date: todayStr(), mode: "work", minutes: S.work, blockId: block ? activeTask : null, project: block?.project || null };
         save({
           ...data,
           completedSessions: data.completedSessions + 1,
@@ -1136,7 +1185,7 @@ export default function Calibre() {
     const m = elapsedMin();
     if (m < 1) return;
     showUndo(`Saved ${m} min of focus`, data);
-    save(withFocusTime(data, m, { taskId: activeTask, partial: true }));
+    save(withFocusTime(data, m, { blockId: activeTask, partial: true }));
   }
   function resetTimer() {
     savePartial();
@@ -1165,23 +1214,16 @@ export default function Calibre() {
   const [addOpen, setAddOpen] = useState(false);
   const [addMin, setAddMin] = useState("");
   const [addDate, setAddDate] = useState("");
-  const [addTaskId, setAddTaskId] = useState("");
+  const [addBlockId, setAddBlockId] = useState("");
   function addTime() {
     const m = parseInt(addMin, 10);
     const date = addDate || todayStr();
     if (!(m >= 1 && m <= 600) || date > todayStr()) return;
     showUndo(`Added ${m} min of focus`, data);
-    save(withFocusTime(data, m, { date, taskId: addTaskId || null, manual: true }));
+    save(withFocusTime(data, m, { date, blockId: addBlockId || null, manual: true }));
     setAddMin(""); setAddDate(""); setAddOpen(false);
   }
 
-  /* ---------- task form ---------- */
-  const [newTask, setNewTask] = useState("");
-  const [newPriority, setNewPriority] = useState("med");
-  const [newProject, setNewProject] = useState("");
-  const [newDue, setNewDue] = useState("");
-  const [newEst, setNewEst] = useState("");
-  const [filter, setFilter] = useState("all");
   const [newHabit, setNewHabit] = useState("");
 
   /* ---------- habits view state ---------- */
@@ -1201,10 +1243,6 @@ export default function Calibre() {
   const [bedInput, setBedInput] = useState("");
   const [wakeInput, setWakeInput] = useState("");
   const [sleepSel, setSleepSel] = useState(null);
-
-  /* ---------- inline task editing ---------- */
-  const [editingId, setEditingId] = useState(null);
-  const [edit, setEdit] = useState(null);
 
   /* ---------- projects form ---------- */
   const [newProjName, setNewProjName] = useState("");
@@ -1231,22 +1269,28 @@ export default function Calibre() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const el = e.target;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable) return;
+      if (document.querySelector(".modal")) return; // block editor open
       if (e.key === " ") {
         e.preventDefault();
         toggleTimer();
-      } else if (e.key >= "1" && e.key <= "8") {
+      } else if (e.key >= "1" && e.key <= String(NAV.length)) {
         setTab(NAV[+e.key - 1].id);
       } else if (e.key === "n" || e.key === "N") {
+        /* new calendar block today, at the next half-hour */
         e.preventDefault();
-        setTab("tasks");
-        requestAnimationFrame(() => document.getElementById("new-task-input")?.focus());
+        const d = new Date();
+        const m = Math.min(23 * 60, Math.ceil((d.getHours() * 60 + d.getMinutes()) / 30) * 30);
+        setTab("planning");
+        setCalView((v) => (v === "week" || v === "weekend" ? v : "week"));
+        setBlockEd({ id: null, label: "", project: "", taskId: null, dur: 60, done: false, date: todayStr(),
+          start: `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}` });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleTimer]);
 
-  /* ---------- reminders: wind-down + due-task nudges --------------------
+  /* ---------- reminders: wind-down, night log, calendar blocks ----------
      Fires at most once per day per kind, tracked in localStorage. Only
      works while the app (or its tab) is open — there is no push server. */
   const dataRef = useRef(null);
@@ -1294,11 +1338,12 @@ export default function Calibre() {
         if (notify("Log your night", "Ten seconds: one tap if it went as planned, or correct the times.")) markFired("slog");
       }
 
-      /* due tasks: a morning nudge between 09:00 and 11:00 */
-      if (nowMin >= 9 * 60 && nowMin < 11 * 60 && !fired[`due:${today}`]) {
-        const due = d.tasks.filter((tk) => !tk.done && tk.due && tk.due <= today);
-        if (due.length > 0) {
-          if (notify(`${due.length} ${due.length === 1 ? "entry" : "entries"} due`, due.slice(0, 3).map((tk) => tk.label).join(" · "))) markFired("due");
+      /* calendar blocks: a nudge five minutes before each one starts */
+      for (const b of d.blocks || []) {
+        if (b.date !== today || b.done) continue;
+        const sm = hhmmToMin(b.start);
+        if (nowMin >= sm - 5 && nowMin < sm + 5 && !fired[`blk-${b.id}:${today}`]) {
+          if (notify(`${b.start} · ${b.label}`, `${fmtLen(b.dur)} on your planner.`)) markFired(`blk-${b.id}`);
         }
       }
     };
@@ -1335,7 +1380,7 @@ export default function Calibre() {
 
   function addAnkiHabit() {
     if (data.habits.some((h) => /anki/i.test(h.name))) return;
-    save({ ...data, habits: [...data.habits, { id: "h" + Date.now(), name: "Anki — cartes du jour", best: 0, history: {} }] });
+    save({ ...data, habits: [...data.habits, { id: "h" + Date.now(), name: "Anki — today's cards", best: 0, history: {} }] });
   }
 
   function toggleReminders() {
@@ -1359,40 +1404,14 @@ export default function Calibre() {
   }
   async function signOut() { await supabase?.auth.signOut(); setAuthMsg(""); }
 
-  /* ---------- task ops ---------- */
-  function addTask() {
-    if (!newTask.trim()) return;
-    const est = parseInt(newEst, 10);
-    save({ ...data, tasks: [...data.tasks, {
-      id: "t" + Date.now(), label: newTask.trim(), done: false, priority: newPriority,
-      project: newProject || data.projects[0]?.name || null, due: newDue || null,
-      est: est >= 1 ? Math.min(est, 20) : null, created: Date.now(),
-    }] });
-    setNewTask(""); setNewDue(""); setNewEst("");
-  }
-  function toggleTask(id) {
-    save({ ...data, tasks: data.tasks.map((t) => t.id === id ? { ...t, done: !t.done, doneAt: !t.done ? Date.now() : null } : t) });
-  }
+  /* ---------- old task list ----------
+     The task list is gone: everything goes in the calendar. Unfinished
+     tasks from before are offered once each — moved into a block, or
+     dismissed. */
   function delTask(id) {
     const tk = data.tasks.find((t) => t.id === id);
-    if (activeTask === id) setActiveTask(null);
-    showUndo(`Removed "${tk?.label}"`, data);
+    showUndo(`Dismissed "${tk?.label}"`, data);
     save({ ...data, tasks: data.tasks.filter((t) => t.id !== id) });
-  }
-  function setActiveFocus(id) { setActiveTask(id); setTab("today"); }
-  function startEdit(tk) {
-    setEditingId(tk.id);
-    setEdit({ label: tk.label, priority: tk.priority, project: tk.project || "", due: tk.due || "", est: tk.est || "" });
-  }
-  function saveEdit() {
-    if (!edit?.label.trim()) return;
-    const est = parseInt(edit.est, 10);
-    save({ ...data, tasks: data.tasks.map((t) => t.id === editingId ? {
-      ...t, label: edit.label.trim(), priority: edit.priority,
-      project: edit.project || null, due: edit.due || null,
-      est: est >= 1 ? Math.min(est, 20) : null,
-    } : t) });
-    setEditingId(null);
   }
 
   /* ---------- projects ---------- */
@@ -1406,7 +1425,6 @@ export default function Calibre() {
   function delProject(name) {
     showUndo(`Removed project "${name}"`, data);
     save({ ...data, projects: data.projects.filter((p) => p.name !== name) });
-    if (filter === name) setFilter("all");
   }
 
   /* ---------- programme ---------- */
@@ -1414,16 +1432,97 @@ export default function Calibre() {
     save({ ...data, programDone: { ...data.programDone, [id]: !data.programDone[id] } });
   }
   /* seed the prépa working rhythm: projects + daily habits (additive) */
+  /* ---------- calendar blocks ---------- */
+  function setCalViewSaved(v) {
+    setCalView(v);
+    try { localStorage.setItem("calibre:calview", v); } catch { /* ignore */ }
+  }
+  /* minutes after est. pomodoros, rounded to half-hours */
+  const taskDur = (tk) => (tk?.est ? Math.min(240, Math.max(30, Math.round((tk.est * (S.work + S.break)) / 30) * 30)) : 60);
+  /* first half-hour slot on `ds` from `from` where `dur` fits between blocks and khôlles */
+  function freeStart(ds, dur, from = 9 * 60) {
+    const busy = [
+      ...data.blocks.filter((b) => b.date === ds).map((b) => [hhmmToMin(b.start), hhmmToMin(b.start) + b.dur]),
+      ...AGENDA.filter((e) => e.kind === "colle" && e.date === ds).map((e) => [hhmmToMin(e.time), hhmmToMin(e.time) + COLLE_MIN]),
+    ];
+    for (let s0 = from; s0 + dur <= 23 * 60; s0 += 30) {
+      if (!busy.some(([a, b]) => s0 < b && s0 + dur > a)) return s0;
+    }
+    return null;
+  }
+  function openBlock(init) {
+    setBlockEd({ id: null, label: "", project: "", taskId: null, dur: 60, done: false, ...init });
+  }
+  function planTask(tk, ds) {
+    const date = ds || (tk.due && tk.due >= todayStr() ? tk.due : todayStr());
+    const dur = taskDur(tk);
+    const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+    const from = date === todayStr() ? Math.max(9 * 60, Math.ceil(nowM / 30) * 30) : 9 * 60;
+    /* fromTask: saving the block retires the old task */
+    openBlock({ fromTask: tk.id, label: tk.label, project: tk.project || "", date, start: toHM(freeStart(date, dur, from) ?? from), dur });
+  }
+  function saveBlock() {
+    const ed = blockEd;
+    const label = ed.label.trim();
+    if (!label || !ed.date || !/^\d{2}:\d{2}$/.test(ed.start)) return;
+    const b = { id: ed.id || "b" + Date.now(), date: ed.date, start: ed.start, dur: ed.dur, label,
+      project: ed.project || null, taskId: ed.taskId || null, done: !!ed.done };
+    save({ ...data, blocks: ed.id ? data.blocks.map((x) => (x.id === ed.id ? b : x)) : [...data.blocks, b],
+      tasks: ed.fromTask ? data.tasks.filter((x) => x.id !== ed.fromTask) : data.tasks });
+    setBlockEd(null);
+  }
+  function delBlock(id) {
+    const b = data.blocks.find((x) => x.id === id);
+    showUndo(`Removed block "${b?.label}"`, data);
+    save({ ...data, blocks: data.blocks.filter((x) => x.id !== id) });
+    setBlockEd(null);
+  }
+  function toggleBlock(id) {
+    save({ ...data, blocks: data.blocks.map((x) => (x.id === id ? { ...x, done: !x.done } : x)) });
+  }
+  /* drop on a day column: move a block, or place a weekend idea / an old task */
+  function dropOnDay(e, ds) {
+    e.preventDefault();
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (!drag) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const y = e.clientY - rect.top - (drag.grab || 0);
+    const b = drag.blockId ? data.blocks.find((x) => x.id === drag.blockId) : null;
+    const tk = drag.taskId ? data.tasks.find((x) => x.id === drag.taskId) : null;
+    const sg = drag.suggestion || null; // week-end idea: becomes a plain block
+    if (!b && !tk && !sg) return;
+    const dur = b ? b.dur : sg ? sg.dur : taskDur(tk);
+    const raw = CAL_START * 60 + Math.round(((y / HOUR_PX) * 60) / 30) * 30;
+    const start = toHM(Math.max(CAL_START * 60, Math.min(CAL_END * 60 - dur, raw)));
+    if (b) {
+      save({ ...data, blocks: data.blocks.map((x) => (x.id === b.id ? { ...x, date: ds, start } : x)) });
+    } else if (sg) {
+      save({ ...data, blocks: [...data.blocks, { id: "b" + Date.now(), date: ds, start, dur, label: sg.label,
+        project: sg.project || null, taskId: null, done: false }] });
+    } else {
+      save({ ...data, tasks: data.tasks.filter((x) => x.id !== tk.id),
+        blocks: [...data.blocks, { id: "b" + Date.now(), date: ds, start, dur, label: tk.label,
+          project: tk.project || null, taskId: null, done: false }] });
+    }
+  }
+
   function adoptRhythm() {
+    /* alt: the French name an earlier version created, so it isn't duplicated */
     const wantProjects = [
-      { name: "Maths", color: "#56e1e8" }, { name: "Physique", color: "#b98bff" },
+      { name: "Maths", color: "#56e1e8" }, { name: "Physics", alt: "Physique", color: "#b98bff" },
       { name: "Khôlles", color: "#ff6b6b" }, { name: "TIPE", color: "#ffc46b" },
     ];
-    const wantHabits = ["Exos-minutes (10 min de calcul)", "Fiche du soir (cours du jour)", "Anglais — 15 min"];
-    const newProjects = wantProjects.filter((w) => !data.projects.some((p) => p.name.toLowerCase() === w.name.toLowerCase()));
-    const newHabits = wantHabits.filter((w) => !data.habits.some((h) => h.name.toLowerCase() === w.toLowerCase()));
+    const wantHabits = [
+      { name: "Quick exercises (10 min of calculation)", alt: "Exos-minutes (10 min de calcul)" },
+      { name: "Evening summary sheet (today's course)", alt: "Fiche du soir (cours du jour)" },
+      { name: "English — 15 min", alt: "Anglais — 15 min" },
+    ];
+    const has = (list, w) => list.some((x) => [w.name, w.alt].filter(Boolean).some((n) => x.name.toLowerCase() === n.toLowerCase()));
+    const newProjects = wantProjects.filter((w) => !has(data.projects, w)).map(({ name, color }) => ({ name, color }));
+    const newHabits = wantHabits.filter((w) => !has(data.habits, w)).map((w) => w.name);
     if (newProjects.length === 0 && newHabits.length === 0) return;
-    showUndo("Rythme prépa adopté — projets et habitudes ajoutés", data);
+    showUndo("Prépa rhythm adopted — projects and habits added", data);
     save({
       ...data,
       projects: [...data.projects, ...newProjects],
@@ -1561,8 +1660,7 @@ export default function Calibre() {
     const todayMins = last7[6].mins;
     const logged = last7.filter((d) => d.sleep > 0);
     const avgSleep = logged.length ? logged.reduce((a, d) => a + d.sleep, 0) / logged.length : 0;
-    const clearedToday = data.tasks.filter((t) => t.done && t.doneAt && dateStr(t.doneAt) === todayStr()).length;
-    const doneAll = data.tasks.filter((t) => t.done).length;
+    const clearedToday = data.blocks.filter((b) => b.done && b.date === todayStr()).length;
     const bestStreak = Math.max(0, ...data.habits.map((h) => calcStreak(h.history)));
     /* focus by project over the last 7 days */
     const cutoff = last7[0].ds;
@@ -1574,7 +1672,7 @@ export default function Calibre() {
       }
     });
     const projectRows = Object.entries(byProject).sort((a, b) => b[1] - a[1]);
-    return { last7, todayMins, avgSleep, clearedToday, doneAll, bestStreak, projectRows };
+    return { last7, todayMins, avgSleep, clearedToday, bestStreak, projectRows };
   }, [data]);
 
   /* Insights tab: same shape of derived numbers as `stats`, but over a
@@ -1619,18 +1717,6 @@ export default function Calibre() {
     return { series, avgSleep, avgMins, consistency, projectRows, corr: { r, n: pairs.length, pairs } };
   }, [data, insightRange]);
 
-  /* focus done per task, in pomodoros (work-length units) — drives the
-     est-progress tag. Counting minutes rather than sessions lets time that
-     was stopped early or added by hand count fairly. */
-  const sessCount = useMemo(() => {
-    const mins = {};
-    data?.sessions.forEach((s) => { if (s.taskId) mins[s.taskId] = (mins[s.taskId] || 0) + s.minutes; });
-    const unit = data?.settings.work || 25;
-    const m = {};
-    for (const [id, v] of Object.entries(mins)) m[id] = Math.round(v / unit);
-    return m;
-  }, [data]);
-
   if (!data) {
     return (
       <div className="root" style={{ alignItems: "center", justifyContent: "center", minHeight: "100dvh", display: "flex", fontFamily: "'IBM Plex Mono', monospace", color: "#6fa8c8", fontSize: 13, letterSpacing: ".12em" }}>
@@ -1640,12 +1726,8 @@ export default function Calibre() {
   }
 
   const t = todayStr();
-  const filtered = data.tasks.filter((tk) => filter === "all" ? true : filter === "active" ? !tk.done : filter === "done" ? tk.done : tk.project === filter);
-  const sorted = [...filtered].sort((a, b) => (a.done - b.done) || (({ high: 0, med: 1, low: 2 })[a.priority] - ({ high: 0, med: 1, low: 2 })[b.priority]));
-
-  /* today's docket: overdue, due today, pinned, or high priority */
-  const docket = data.tasks.filter((tk) =>
-    !tk.done && (tk.id === activeTask || (tk.due && tk.due <= t) || tk.priority === "high"));
+  /* the block pinned to the timer (an id left over from the old task list matches nothing) */
+  const pinned = data.blocks.find((b) => b.id === activeTask) || null;
 
   const targetHours = sleepHours(S.targetBed, S.targetWake) ?? 8;
   const todayLog = data.sleepLog[t] || null;
@@ -1688,8 +1770,190 @@ export default function Calibre() {
     d.events.push(e);
   });
   const evMeta = (e) => e.kind === "colle"
-    ? `${frTime(e.time)} · ${e.who} · salle ${e.room}${e.q ? " ?" : ""}`
-    : e.subj === "autre" ? "Jour surligné sur le calendrier, sans libellé" : `Devoir surveillé · ${SUBJECTS[e.subj].label}`;
+    ? `${e.time} · ${e.who} · room ${e.room}${e.q ? " ?" : ""}`
+    : e.subj === "autre" ? "Day highlighted on the calendar, no label" : `Supervised test (DS) · ${SUBJECTS[e.subj].label}`;
+
+  /* ---- calendar: the period on screen, blocks, week-end helpers ---- */
+  const nowMinCal = nowD.getHours() * 60 + nowD.getMinutes();
+  const calMon = mondayOf(calAnchor);
+  const calWeek = Array.from({ length: 7 }, (_, k) => addDaysStr(calMon, k));
+  const [wkSat, wkSun] = [calWeek[5], calWeek[6]];
+  const calHours = Array.from({ length: CAL_END - CAL_START }, (_, i) => CAL_START + i);
+  const blocksOn = (ds) => data.blocks.filter((b) => b.date === ds);
+  const blockLabel = (b) => data.tasks.find((x) => x.id === b.taskId)?.label || b.label;
+  const plannedMin = (ds) => blocksOn(ds).reduce((a, b) => a + b.dur, 0);
+  const todayBlocks = blocksOn(t).sort((a, b) => a.start.localeCompare(b.start));
+  /* the user's project for a school subject ("Maths", "Physique"…), if any */
+  const projectFor = (subj) => data.projects.find((p) => [SUBJECTS[subj]?.label, SUBJECTS[subj]?.fr].filter(Boolean)
+    .some((n) => p.name.toLowerCase() === n.toLowerCase()))?.name || "";
+  const shiftCal = (dir) => {
+    if (calView === "month") {
+      const [y, m] = calAnchor.split("-").map(Number);
+      setCalAnchor(dateStr(new Date(y, m - 1 + dir, 1, 12).getTime()));
+    } else setCalAnchor(addDaysStr(calAnchor, 7 * dir));
+  };
+  const [calY, calM] = calAnchor.split("-").map(Number);
+  const calTitle = calView === "month"
+    ? new Date(calY, calM - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" })
+    : calView === "weekend"
+      ? `Weekend of ${enDay(wkSat).day}${enDay(wkSat).mon === enDay(wkSun).mon ? "" : " " + enDay(wkSat).mon}–${enDay(wkSun).long}`
+      : `Week of ${enDay(calMon).long}`;
+  const calWkNo = COLLE_WEEKS.indexOf(calMon) + 1;
+  /* "+ Bloc": today if it's on screen, else the first day of the period */
+  const calDays = calView === "weekend" ? [wkSat, wkSun] : calWeek;
+  const addBlockHere = () => {
+    const ds = calDays.includes(t) ? t : calDays[0];
+    const from = ds === t ? Math.max(9 * 60, Math.ceil(nowMinCal / 30) * 30) : 9 * 60;
+    openBlock({ date: ds, start: toHM(freeStart(ds, 60, from) ?? from) });
+  };
+
+  /* week-end: what's coming, what to prepare, what's still unplaced */
+  const weHorizon = AGENDA.filter((e) => e.date >= wkSat && e.date <= addDaysStr(wkSat, 8) && !evPast(e));
+  const weBlocks = data.blocks.filter((b) => b.date === wkSat || b.date === wkSun);
+  const weSuggestions = [
+    ...weHorizon.filter((e) => e.date > wkSun).map((e) => e.kind === "colle"
+      ? { key: e.id, label: `Prepare for the ${evTitle(e).charAt(0).toLowerCase()}${evTitle(e).slice(1)} — course + standard exercises`, dur: 90, project: projectFor(e.subj), why: `${relDayLabel(e.date, t)} · ${e.time}`, color: SUBJECTS[e.subj].color }
+      : { key: e.id, label: `Revise — ${e.label}`, dur: 120, project: projectFor(e.subj), why: relDayLabel(e.date, t), color: SUBJECTS[e.subj].color }),
+    { key: "pb", label: "DS-style problem under timed conditions", dur: 180, project: projectFor("maths"), why: "the weekend ritual", color: "var(--brass)" },
+    { key: "fiches", label: "Write up the week's summary sheets", dur: 60, project: "", why: "routine", color: "var(--jade)" },
+  ];
+  /* unfinished tasks from the old task list, waiting to be moved into the calendar */
+  const oldTasks = data.tasks
+    .filter((tk) => !tk.done)
+    .sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999") || ({ high: 0, med: 1, low: 2 })[a.priority] - ({ high: 0, med: 1, low: 2 })[b.priority]);
+  const weTarget = wkSun < t ? wkSat : wkSat < t ? wkSun : wkSat; // first week-end day not already gone
+  const renderOldTasks = (targetDay) => oldTasks.length > 0 && (
+    <div className="panel" style={{ marginTop: 14 }}>
+      <h3>From your old task list <span className="esttag">· {oldTasks.length} left</span></h3>
+      <div className="setsub" style={{ margin: "-6px 0 8px" }}>The task list is gone — drag each one into the calendar, place it, or dismiss it.</div>
+      {oldTasks.map((tk) => (
+        <div className="drow" key={tk.id} draggable style={{ cursor: "grab" }}
+          onDragStart={(e) => { dragRef.current = { taskId: tk.id, grab: 0 }; e.dataTransfer.setData("text/plain", tk.label); }}>
+          <span className="pdot" style={{ background: projColor(tk.project) }} aria-hidden="true" />
+          <div className="lbody">
+            <div className="llabel" style={{ fontSize: 13 }}>{tk.label}</div>
+            <div className="setsub">
+              {fmtLen(taskDur(tk))}{tk.due ? ` · due ${relDayLabel(tk.due, t).replace(/^(Today|Tomorrow)$/, (m) => m.toLowerCase())}` : ""}{tk.priority === "high" ? " · high priority" : ""}
+            </div>
+          </div>
+          <button className="laction" onClick={() => planTask(tk, targetDay)}>place</button>
+          <button className="laction del" onClick={() => delTask(tk.id)}>dismiss</button>
+        </div>
+      ))}
+    </div>
+  );
+  const placeSuggestion = (sg) => {
+    const days = [wkSat, wkSun].filter((d) => d >= t);
+    const ds = days.find((d) => freeStart(d, sg.dur) != null) || days[0] || wkSat;
+    openBlock({ date: ds, start: toHM(freeStart(ds, sg.dur) ?? 9 * 60), label: sg.label, dur: sg.dur, project: sg.project });
+  };
+  /* rough free time: 9h–22h awake, minus blocks and khôlles */
+  const freeMin = (ds) => Math.max(0, 13 * 60 - plannedMin(ds) - AGENDA.filter((e) => e.kind === "colle" && e.date === ds).length * COLLE_MIN);
+
+  /* month grid: Monday before the 1st → Sunday after the last day */
+  const monthGrid = [];
+  if (calView === "month") {
+    const last = dateStr(new Date(calY, calM, 0, 12).getTime());
+    const end = addDaysStr(mondayOf(last), 6);
+    for (let d = mondayOf(`${calY}-${String(calM).padStart(2, "0")}-01`); d <= end; d = addDaysStr(d, 1)) monthGrid.push(d);
+  }
+
+  const renderCalGrid = (days, wide) => (
+    <div className="cal-scroll">
+      <div className={`cal ${wide ? "wide" : ""}`} style={{ "--cols": days.length }}>
+        <div className="cal-sticky">
+          <div className="cal-row">
+            <div className="cal-gut" />
+            {days.map((ds) => {
+              const f = enDay(ds), pm = plannedMin(ds);
+              return (
+                <div key={ds} className={`cal-dh ${ds === t ? "today" : ""} ${ds < t ? "past" : ""}`}>
+                  <span className="cal-dh-wd">{f.wd}</span>
+                  <span className="cal-dh-dn">{f.day}</span>
+                  <span className="cal-dh-load">{pm > 0 ? fmtLen(pm) : " "}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="cal-row cal-allday">
+            <div className="cal-gut">day</div>
+            {days.map((ds) => (
+              <div key={ds} className="cal-ad">
+                {AGENDA.filter((e) => e.kind === "ds" && e.date === ds).map((e) => (
+                  <span key={e.id} className="cal-pill ds" style={{ "--c": SUBJECTS[e.subj].color }} title={evMeta(e)}>{e.label}</span>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="cal-row">
+          <div className="cal-gut">
+            {calHours.map((h) => <div key={h} className="cal-hl" style={{ height: HOUR_PX }}>{String(h).padStart(2, "0")}:00</div>)}
+          </div>
+          {days.map((ds) => {
+            const items = layoutDay([
+              ...AGENDA.filter((e) => e.kind === "colle" && e.date === ds)
+                .map((e) => ({ id: e.id, kind: "colle", ev: e, s: hhmmToMin(e.time), e: hhmmToMin(e.time) + COLLE_MIN })),
+              ...blocksOn(ds).map((b) => ({ id: b.id, kind: "block", b, s: hhmmToMin(b.start), e: hhmmToMin(b.start) + b.dur })),
+            ]);
+            return (
+              <div key={ds} className={`cal-col ${ds === t ? "today" : ""}`} style={{ height: calHours.length * HOUR_PX }}
+                onClick={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  const y = e.clientY - e.currentTarget.getBoundingClientRect().top;
+                  const m = CAL_START * 60 + Math.floor((y / HOUR_PX) * 2) * 30;
+                  openBlock({ date: ds, start: toHM(Math.min(m, CAL_END * 60 - 30)) });
+                }}
+                onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
+                onDrop={(e) => dropOnDay(e, ds)}>
+                {items.map((it) => {
+                  const s = Math.max(it.s, CAL_START * 60), en = Math.min(it.e, CAL_END * 60);
+                  if (en <= s) return null;
+                  const h = Math.max(20, ((en - s) / 60) * HOUR_PX - 2);
+                  const pos = {
+                    top: ((s - CAL_START * 60) / 60) * HOUR_PX + 1, height: h,
+                    left: `calc(${(it.lane / it.lanes) * 100}% + 2px)`, width: `calc(${100 / it.lanes}% - 4px)`,
+                  };
+                  if (it.kind === "colle") {
+                    const ev = it.ev;
+                    return (
+                      <div key={it.id} className={`cal-ev colle ${evPast(ev) ? "past" : ""}`} style={{ ...pos, "--c": SUBJECTS[ev.subj].color }}
+                        title={`${evTitle(ev)} · ${evMeta(ev)}`}>
+                        <b>{evTitle(ev)}</b>
+                        {h >= 28 && <span>{ev.time} · {ev.room}{ev.q ? " ?" : ""}</span>}
+                      </div>
+                    );
+                  }
+                  const b = it.b;
+                  const open = () => openBlock({ ...b, label: blockLabel(b), project: b.project || "" });
+                  return (
+                    <div key={it.id} className={`cal-ev blk ${b.done ? "done" : ""}`} style={{ ...pos, "--c": b.project ? projColor(b.project) : "var(--brass)" }}
+                      draggable
+                      onDragStart={(e) => {
+                        dragRef.current = { blockId: b.id, grab: e.clientY - e.currentTarget.getBoundingClientRect().top };
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", b.label);
+                      }}
+                      role="button" tabIndex={0} onClick={open}
+                      onKeyDown={(e) => { if (e.key === "Enter") open(); }}
+                      aria-label={`${blockLabel(b)}, ${b.start}, ${fmtLen(b.dur)}${b.done ? ", done" : ""}`}>
+                      <button className="cal-tick" onClick={(e) => { e.stopPropagation(); toggleBlock(b.id); }}
+                        aria-label={b.done ? "Mark as to do" : "Mark done"}>{b.done ? "✓" : ""}</button>
+                      <b>{blockLabel(b)}</b>
+                      {h >= 28 && <span>{fmtHM(it.s)}–{fmtHM(it.e)}</span>}
+                    </div>
+                  );
+                })}
+                {ds === t && nowMinCal >= CAL_START * 60 && (
+                  <div className="cal-now" style={{ top: ((nowMinCal - CAL_START * 60) / 60) * HOUR_PX }} aria-hidden="true" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
 
   /* ---- habits: active vs archived, what's left today ---- */
   const wk7 = Array.from({ length: 7 }, (_, k) => addDaysStr(t, k - 6));
@@ -2185,8 +2449,106 @@ export default function Calibre() {
           font-weight:600;font-size:13px;font-family:inherit;padding:0;}
         input[type="number"].inp::-webkit-inner-spin-button{opacity:1;}
 
+        /* ---------- calendar (Planning) ---------- */
+        .cal-bar{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin-bottom:14px;}
+        .cal-bar .toolbar{margin:0;}
+        .cal-navg{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+        .cal-arrow{background:transparent;border:1px solid var(--steel);color:var(--ivory);width:30px;height:30px;
+          border-radius:50%;cursor:pointer;font-size:17px;line-height:1;font-family:inherit;padding:0;}
+        .cal-arrow:hover{border-color:var(--brass);color:var(--brass);}
+        .cal-title{font-family:'Fraunces',serif;font-size:16px;color:var(--ivory);margin:0 4px 0 6px;}
+        .cal-bar .addbtn{margin-left:auto;min-height:32px;padding:0 16px;font-size:12px;}
+        .cal-scroll{overflow-x:auto;background:var(--surface);box-shadow:var(--shadow);
+          backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--steel);border-radius:11px;}
+        .cal{min-width:700px;}
+        .cal.wide{min-width:340px;}
+        .cal-row{display:grid;grid-template-columns:44px repeat(var(--cols),minmax(0,1fr));}
+        .cal-sticky{border-bottom:1px solid var(--steel);}
+        .cal-gut{font-size:9.5px;color:var(--slate);font-family:'IBM Plex Mono',monospace;text-align:right;padding-right:7px;}
+        .cal-dh{padding:8px 4px 4px;border-left:1px solid var(--row-line);display:flex;flex-direction:column;align-items:center;gap:1px;}
+        .cal-dh-wd{font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--slate);}
+        .cal-dh-dn{font-family:'IBM Plex Mono',monospace;font-size:17px;color:var(--ivory);width:30px;height:30px;line-height:30px;
+          text-align:center;border-radius:50%;}
+        .cal-dh.today .cal-dh-dn{background:var(--brass);color:var(--on-accent);}
+        .cal-dh.past{opacity:.55;}
+        .cal-dh-load{font-size:9.5px;font-family:'IBM Plex Mono',monospace;color:var(--brass);min-height:12px;}
+        .cal-allday{border-top:1px solid var(--row-line);}
+        .cal-allday .cal-gut{padding-top:8px;}
+        .cal-ad{border-left:1px solid var(--row-line);padding:4px 3px;display:flex;flex-direction:column;gap:3px;min-height:28px;min-width:0;}
+        .cal-pill{display:block;font-size:10.5px;padding:3px 6px;border-radius:5px;border:none;text-align:left;font-family:inherit;
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ivory);max-width:100%;
+          background:color-mix(in srgb,var(--c) 26%,transparent);border-left:3px solid var(--c);}
+        .cal-pill.ds{font-weight:600;}
+        .cal-pill.due{cursor:pointer;background:transparent;border:1px dashed color-mix(in srgb,var(--c) 70%,transparent);color:var(--slate);}
+        .cal-pill.due:hover{color:var(--ivory);}
+        .cal-hl{transform:translateY(-6px);}
+        .cal-hl:first-child{transform:none;padding-top:2px;}
+        .cal-col{position:relative;border-left:1px solid var(--row-line);cursor:cell;
+          background-image:linear-gradient(to bottom,var(--row-line) 1px,transparent 1px);background-size:100% ${HOUR_PX}px;}
+        .cal-col.today{background-color:color-mix(in srgb,var(--brass) 5%,transparent);}
+        .cal-ev{position:absolute;border-radius:6px;padding:3px 6px 3px 7px;font-size:11px;line-height:1.25;overflow:hidden;
+          display:flex;flex-direction:column;gap:1px;color:var(--ivory);cursor:pointer;z-index:1;
+          background:color-mix(in srgb,var(--c) 26%,var(--opt-bg));border-left:3px solid var(--c);}
+        .cal-ev b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:16px;}
+        .cal-ev span{font-size:9.5px;color:var(--slate);font-family:'IBM Plex Mono',monospace;white-space:nowrap;}
+        .cal-ev.colle{cursor:default;z-index:2;
+          background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 34%,var(--opt-bg)) 0 6px,color-mix(in srgb,var(--c) 20%,var(--opt-bg)) 6px 12px);}
+        .cal-ev.colle b{padding-right:0;font-weight:600;}
+        .cal-ev.past{opacity:.5;}
+        .cal-ev.blk:hover{filter:brightness(1.15);}
+        .cal-ev.blk:focus-visible{outline:2px solid var(--brass);outline-offset:1px;}
+        .cal-ev.done{opacity:.55;}
+        .cal-ev.done b{text-decoration:line-through;}
+        .cal-tick{position:absolute;top:4px;right:4px;width:13px;height:13px;border-radius:3px;border:1.3px solid var(--c);
+          background:transparent;color:var(--on-accent);font-size:9px;padding:0;cursor:pointer;line-height:1;
+          display:flex;align-items:center;justify-content:center;font-family:inherit;}
+        .cal-ev.done .cal-tick{background:var(--c);}
+        .cal-now{position:absolute;left:0;right:0;height:2px;background:var(--crimson);z-index:4;pointer-events:none;}
+        .cal-now::before{content:"";position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--crimson);}
+        .cal-hint{font-size:11px;color:var(--slate);margin:8px 2px 0;}
+        .we-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(270px,1fr);gap:18px;align-items:start;}
+        .we-load{display:flex;gap:12px;margin-bottom:12px;}
+        .we-load .card{flex:1;}
+        .we-side .panel{margin-bottom:14px;}
+        .we-side .panel h3 .esttag{font-family:'IBM Plex Mono',monospace;}
+        .mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;}
+        .mhead{font-size:10px;font-family:'IBM Plex Mono',monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--slate);
+          text-align:center;padding:2px 0 4px;}
+        .mcell{background:var(--surface);border:1px solid var(--steel);border-radius:8px;min-height:98px;padding:6px;text-align:left;
+          cursor:pointer;display:flex;flex-direction:column;gap:3px;font-family:inherit;color:var(--ivory);min-width:0;
+          backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);}
+        .mcell:hover{border-color:var(--brass);}
+        .mcell.we{background:var(--surface-2);}
+        .mcell.out{opacity:.35;}
+        .mcell.past{opacity:.6;}
+        .mcell.out.past{opacity:.3;}
+        .mday{font-family:'IBM Plex Mono',monospace;font-size:12px;width:22px;height:22px;line-height:22px;text-align:center;border-radius:50%;flex-shrink:0;}
+        .mcell.today .mday{background:var(--brass);color:var(--on-accent);}
+        .mcell .cal-pill{font-size:10px;padding:2px 5px;}
+        .mmore{font-size:9.5px;color:var(--brass);font-family:'IBM Plex Mono',monospace;margin-top:auto;}
+        .plantag{font-size:10px;font-family:'IBM Plex Mono',monospace;color:var(--brass);background:none;border:none;padding:0;cursor:pointer;}
+        .plantag:hover{text-decoration:underline;}
+        .modal-bg{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;}
+        .modal{background:var(--toast-bg);border:1px solid var(--steel-strong);border-radius:14px;padding:20px;width:100%;max-width:440px;
+          display:flex;flex-direction:column;gap:10px;box-shadow:0 18px 50px rgba(0,0,0,.5);color:var(--ivory);
+          backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);max-height:calc(100dvh - 32px);overflow:auto;}
+        .modal h3{font-family:'Fraunces',serif;font-weight:500;font-size:17px;margin:0 0 2px;}
+        .modal-row{display:flex;gap:8px;}
+        .modal-row .inp{flex:1;min-width:0;}
+        .modal .toolbar{margin:0;}
+        .modal-warn{font-size:11px;color:var(--crimson);}
+        .modal-actions{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;}
+        .modal .addbtn:disabled{opacity:.45;cursor:default;}
+
         /* ---------- mobile ---------- */
         @media (max-width: 700px){
+          .we-grid{grid-template-columns:1fr;}
+          .cal-bar .addbtn{margin-left:0;}
+          .mgrid{gap:3px;}
+          .mcell{min-height:58px;padding:4px;gap:2px;}
+          .mcell .cal-pill{font-size:0;height:5px;padding:0;border-left:none;background:var(--c);}
+          .mmore{font-size:0;}
+          .mmore::before{content:"▦";font-size:10px;}
           .root{flex-direction:column;}
           .nav{position:fixed;bottom:0;left:0;right:0;width:100%;height:auto;flex-direction:row;
             justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom));
@@ -2224,7 +2586,7 @@ export default function Calibre() {
               <div>
                 <Dial mode={timer.mode} secondsLeft={secondsLeft} total={total} running={timer.running}
                   cycle={timer.cycle} cycles={S.cycles}
-                  taskLabel={data.tasks.find((x) => x.id === activeTask)?.label || null}
+                  taskLabel={pinned?.label || null}
                   onToggle={toggleTimer} onReset={resetTimer} onSkip={skip} />
                 {timer.mode === "work" && !timer.running && timer.remaining == null && (
                   <div className="late-row" role="group" aria-label="Already working? Start the timer backdated">
@@ -2235,9 +2597,9 @@ export default function Calibre() {
                   </div>
                 )}
                 <div className="focus-task">
-                  {activeTask
-                    ? <>Winding on <b>{data.tasks.find((x) => x.id === activeTask)?.label || "—"}</b> · <button className="laction" onClick={() => setActiveTask(null)}>clear</button></>
-                    : <>No task pinned — pick one from the docket to track sessions against it.</>}
+                  {pinned
+                    ? <>Winding on <b>{pinned.label}</b> · <button className="laction" onClick={() => setActiveTask(null)}>clear</button></>
+                    : <>Nothing pinned — press focus on one of today's blocks to count its time toward its project.</>}
                 </div>
                 <div className="stat-row">
                   <div className="stat"><div className="num">{stats.todayMins}</div><div className="lbl">MIN TODAY</div></div>
@@ -2246,7 +2608,7 @@ export default function Calibre() {
                 </div>
                 <div className="forgot">
                   {!addOpen ? (
-                    <button className="laction" onClick={() => { setAddOpen(true); setAddTaskId(activeTask || ""); }}>
+                    <button className="laction" onClick={() => { setAddOpen(true); setAddBlockId(pinned ? pinned.id : ""); }}>
                       Worked without the timer? <b>＋ Add time</b>
                     </button>
                   ) : (
@@ -2261,9 +2623,10 @@ export default function Calibre() {
                       <div className="composer" style={{ marginTop: 0 }}>
                         <input className="inp" type="number" min="1" max="600" style={{ width: 100 }} placeholder="minutes" aria-label="Minutes worked"
                           value={addMin} onChange={(e) => setAddMin(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTime()} />
-                        <select className="inp" style={{ maxWidth: 210 }} value={addTaskId} onChange={(e) => setAddTaskId(e.target.value)} aria-label="Task">
-                          <option value="">No task</option>
-                          {data.tasks.filter((x) => !x.done).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                        <select className="inp" style={{ maxWidth: 210 }} value={addBlockId} onChange={(e) => setAddBlockId(e.target.value)} aria-label="Calendar block">
+                          <option value="">No block</option>
+                          {blocksOn(addDate || t).sort((a, b) => a.start.localeCompare(b.start))
+                            .map((b) => <option key={b.id} value={b.id}>{b.start} · {b.label}</option>)}
                         </select>
                         <input type="date" className="inp" max={t} value={addDate || t} onChange={(e) => setAddDate(e.target.value)} aria-label="Day worked" />
                         <button className="addbtn" disabled={!(parseInt(addMin, 10) >= 1)} onClick={addTime}>Add</button>
@@ -2280,29 +2643,45 @@ export default function Calibre() {
                   {nextProgramItem ? (
                     <div className="drow">
                       <button className="tick" onClick={() => toggleProgramItem(nextProgramItem.id)}
-                        role="checkbox" aria-checked={false} aria-label={`Marquer « ${nextProgramItem.label} »`} />
+                        role="checkbox" aria-checked={false} aria-label={`Mark "${nextProgramItem.label}"`} />
                       <div className="llabel" style={{ fontSize: 13, flex: 1 }}>{nextProgramItem.label}</div>
-                      <button className="laction" onClick={() => setTab("program")}>tout voir</button>
+                      <button className="laction" onClick={() => setTab("program")}>see all</button>
                     </div>
                   ) : (
-                    <div className="setsub">Phase bouclée ✦ — <button className="laction" style={{ padding: 0 }} onClick={() => setTab("program")}>voir la suite</button></div>
+                    <div className="setsub">Phase complete ✦ — <button className="laction" style={{ padding: 0 }} onClick={() => setTab("program")}>see what's next</button></div>
                   )}
                 </div>
                 <div className="panel">
-                  <h3>À venir</h3>
-                  {upcoming.length === 0 && <div className="setsub">Plus rien de prévu au planning.</div>}
+                  <h3>Planned today</h3>
+                  {todayBlocks.length === 0 && <div className="setsub">Nothing planned for today.</div>}
+                  {todayBlocks.map((b) => (
+                    <div className="drow" key={b.id}>
+                      <button className={`tick ${b.done ? "on" : ""}`} onClick={() => toggleBlock(b.id)}
+                        role="checkbox" aria-checked={b.done} aria-label={`Mark "${blockLabel(b)}"`}>{b.done ? "✓" : ""}</button>
+                      <span className="esttag" style={{ width: 40, flexShrink: 0 }}>{b.start}</span>
+                      <div className={`llabel ${b.done ? "done" : ""}`} style={{ fontSize: 13, flex: 1 }}>{blockLabel(b)}</div>
+                      {!b.done && (activeTask === b.id
+                        ? <span className="esttag" style={{ color: "var(--brass)" }}>pinned</span>
+                        : <button className="laction" onClick={() => setActiveTask(b.id)}>focus</button>)}
+                    </div>
+                  ))}
+                  <button className="laction" style={{ padding: "8px 0 0" }} onClick={() => { setCalAnchor(t); setCalViewSaved("week"); setTab("planning"); }}>plan my week →</button>
+                </div>
+                <div className="panel">
+                  <h3>Coming up</h3>
+                  {upcoming.length === 0 && <div className="setsub">Nothing left on the planner.</div>}
                   {upcoming.slice(0, 4).map((e) => (
                     <div className="drow" key={e.id}>
                       <span className="pdot" style={{ background: SUBJECTS[e.subj].color }} aria-hidden="true" />
                       <div className="lbody">
                         <div className="llabel" style={{ fontSize: 13 }}>{evTitle(e)}</div>
                         <div className="setsub" style={{ marginTop: 1 }}>
-                          {relDayLabel(e.date, t)}{e.kind === "colle" ? ` · ${evMeta(e)}` : dayDiff(e.date, t) > 1 ? ` · dans ${dayDiff(e.date, t)} j` : ""}
+                          {relDayLabel(e.date, t)}{e.kind === "colle" ? ` · ${evMeta(e)}` : dayDiff(e.date, t) > 1 ? ` · in ${dayDiff(e.date, t)} days` : ""}
                         </div>
                       </div>
                     </div>
                   ))}
-                  <button className="laction" style={{ padding: "8px 0 0" }} onClick={() => setTab("planning")}>planning complet →</button>
+                  <button className="laction" style={{ padding: "8px 0 0" }} onClick={() => setTab("planning")}>full planner →</button>
                 </div>
                 {anki.cfg.on && (
                   <div className="panel">
@@ -2311,51 +2690,25 @@ export default function Calibre() {
                       <div className="anki-row">
                         <div>
                           <div className="anki-big">{anki.state.due}</div>
-                          <div className="setsub">à revoir</div>
+                          <div className="setsub">to review</div>
                         </div>
                         <div className="setsub" style={{ lineHeight: 1.6 }}>
                           {anki.state.due === 0 && anki.state.done > 0
-                            ? <b style={{ color: "var(--jade)" }}>File terminée ✓</b>
-                            : anki.state.due === 0 ? "Rien à revoir pour l'instant" : "Cartes dues aujourd'hui"}
-                          <br />{anki.state.done} révisée{anki.state.done > 1 ? "s" : ""} aujourd'hui · série de {anki.state.streak} j
+                            ? <b style={{ color: "var(--jade)" }}>Queue finished ✓</b>
+                            : anki.state.due === 0 ? "Nothing to review right now" : "Cards due today"}
+                          <br />{anki.state.done} reviewed today · {anki.state.streak}-day streak
                         </div>
                       </div>
                     )}
-                    {anki.state.status === "loading" && <div className="setsub">Connexion à Anki…</div>}
+                    {anki.state.status === "loading" && <div className="setsub">Connecting to Anki…</div>}
                     {anki.state.status === "error" && (
                       <>
                         <div className="setsub" style={{ color: "var(--crimson)" }}>{anki.state.msg}</div>
-                        <button className="laction" style={{ padding: "8px 0 0" }} onClick={anki.refresh}>réessayer</button>
+                        <button className="laction" style={{ padding: "8px 0 0" }} onClick={anki.refresh}>retry</button>
                       </>
                     )}
                   </div>
                 )}
-                <div className="panel">
-                  <h3>On the docket</h3>
-                  {docket.length === 0 && (
-                    <div className="setsub">Nothing pressing — overdue, due-today, pinned and high-priority entries appear here.</div>
-                  )}
-                  {docket.slice(0, 8).map((tk) => {
-                    const overdue = tk.due && tk.due < t;
-                    return (
-                      <div className="drow" key={tk.id}>
-                        <button className={`tick ${tk.done ? "on" : ""}`} onClick={() => toggleTask(tk.id)}
-                          role="checkbox" aria-checked={tk.done} aria-label={`Mark "${tk.label}" done`} />
-                        <div className="lbody">
-                          <div className="llabel" style={{ fontSize: 13 }}>{tk.label}</div>
-                          <div className="lmeta">
-                            <span className="proj"><span className="pdot" style={{ background: projColor(tk.project) }} />{tk.project}</span>
-                            {tk.due && <span className={`duetag ${overdue ? "over" : ""}`}>{overdue ? "overdue" : "due today"}</span>}
-                            {tk.est && <span className="esttag">◉ {sessCount[tk.id] || 0}/{tk.est}</span>}
-                          </div>
-                        </div>
-                        {activeTask !== tk.id && <button className="laction" onClick={() => setActiveTask(tk.id)}>focus</button>}
-                        {activeTask === tk.id && <span className="esttag" style={{ color: "var(--brass)" }}>pinned</span>}
-                      </div>
-                    );
-                  })}
-                  {docket.length > 8 && <div className="setsub" style={{ marginTop: 8 }}>+{docket.length - 8} more in the Manifest.</div>}
-                </div>
                 <div className="panel">
                   <h3>Habits{activeHabits.length > 0 && <span className="esttag" style={{ marginLeft: 10 }}>{habitsDone.length}/{activeHabits.length} today</span>}</h3>
                   {activeHabits.length === 0 && <div className="setsub">No habits yet — add them in the Habits tab.</div>}
@@ -2381,53 +2734,157 @@ export default function Calibre() {
         {tab === "planning" && (
           <>
             <h1 className="h1">Planning</h1>
-            <p className="sub">Sup MPSI 2 · Janson de Sailly · 2026/27 — groupe {COLLE_GROUP}. Khôlles du semestre 1 et devoirs surveillés de l'année.</p>
+            <p className="sub">Sup MPSI 2 · Janson de Sailly · 2026/27 — group {COLLE_GROUP}. Semester 1 khôlles and the year's supervised tests (DS).</p>
 
             <div className="cards" style={{ maxWidth: 940 }}>
               <div className="card">
                 <div className="cn" style={{ fontSize: 20, lineHeight: 1.25, paddingTop: 3 }}>{nextColle ? relDayLabel(nextColle.date, t) : "—"}</div>
-                <div className="cl">PROCHAINE KHÔLLE</div>
-                {nextColle && <div className="card-sub">{SUBJECTS[nextColle.subj].label} · {frTime(nextColle.time)}</div>}
+                <div className="cl">NEXT KHÔLLE</div>
+                {nextColle && <div className="card-sub">{SUBJECTS[nextColle.subj].label} · {nextColle.time}</div>}
               </div>
               <div className="card">
                 <div className="cn" style={{ fontSize: 20, lineHeight: 1.25, paddingTop: 3 }}>{nextDS ? relDayLabel(nextDS.date, t) : "—"}</div>
-                <div className="cl">PROCHAIN DS</div>
+                <div className="cl">NEXT DS</div>
                 {nextDS && <div className="card-sub">{nextDS.label}</div>}
               </div>
               <div className="card">
                 <div className="cn">{collesDone}<span style={{ fontSize: 15, color: "var(--slate)" }}> / {totalColles}</span></div>
-                <div className="cl">KHÔLLES FAITES</div>
-                <div className="card-sub">semestre 1</div>
+                <div className="cl">KHÔLLES DONE</div>
+                <div className="card-sub">semester 1</div>
               </div>
               <div className="card">
                 <div className="cn">{dsDone}<span style={{ fontSize: 15, color: "var(--slate)" }}> / {totalDS}</span></div>
-                <div className="cl">DS PASSÉS</div>
-                <div className="card-sub">sur l'année</div>
+                <div className="cl">DS TAKEN</div>
+                <div className="card-sub">this year</div>
               </div>
             </div>
 
-            <div className="toolbar" role="group" aria-label="Filtrer le planning">
-              {[["all", "Tout"], ["colle", "Khôlles"], ["ds", "Devoirs surveillés"]].map(([k, lbl]) => (
+            <div className="cal-bar">
+              <div className="toolbar" role="group" aria-label="Planner view">
+                {[["week", "Week"], ["weekend", "Weekend"], ["month", "Month"], ["list", "List"]].map(([k, lbl]) => (
+                  <button key={k} className={`chip ${calView === k ? "on" : ""}`} onClick={() => setCalViewSaved(k)} aria-pressed={calView === k}>{lbl}</button>
+                ))}
+              </div>
+              {calView !== "list" && (
+                <div className="cal-navg">
+                  <button className="cal-arrow" onClick={() => shiftCal(-1)} aria-label="Previous period">‹</button>
+                  <button className="chip" onClick={() => setCalAnchor(t)}>Today</button>
+                  <button className="cal-arrow" onClick={() => shiftCal(1)} aria-label="Next period">›</button>
+                  <span className="cal-title">{calTitle}</span>
+                  {calView !== "month" && calWkNo > 0 && <span className="esttag">colloscope week {calWkNo}</span>}
+                </div>
+              )}
+              {(calView === "week" || calView === "weekend") && <button className="addbtn" onClick={addBlockHere}>+ Block</button>}
+            </div>
+
+            {calView === "week" && (
+              <>
+                {renderCalGrid(calWeek, false)}
+                <p className="cal-hint">Click a slot to add a block · drag a block to move it · tick it once done. Khôlles (striped) and DS come from the colloscope.</p>
+                {renderOldTasks(calWeek.includes(t) ? t : calWeek[0])}
+              </>
+            )}
+
+            {calView === "weekend" && (
+              <div className="we-grid">
+                <div>
+                  <div className="we-load">
+                    {[wkSat, wkSun].map((ds) => (
+                      <div className="card" key={ds}>
+                        <div className="cn" style={{ fontSize: 20 }}>{plannedMin(ds) === 0 ? "—" : fmtLen(plannedMin(ds))}</div>
+                        <div className="cl">{enDay(ds).wd.toUpperCase()} {enDay(ds).day} · PLANNED</div>
+                        <div className="card-sub">≈ {fmtLen(freeMin(ds))} still free (09:00–22:00)</div>
+                      </div>
+                    ))}
+                  </div>
+                  {renderCalGrid([wkSat, wkSun], true)}
+                  <p className="cal-hint">Drag an idea into the grid, or click "place": it goes into the first free slot.</p>
+                </div>
+                <div className="we-side">
+                  <div className="panel">
+                    <h3>On the horizon</h3>
+                    {weHorizon.length === 0 && <div className="setsub">No khôlle or DS before the end of next week.</div>}
+                    {weHorizon.map((e) => (
+                      <div className="drow" key={e.id}>
+                        <span className="pdot" style={{ background: SUBJECTS[e.subj].color }} aria-hidden="true" />
+                        <div className="lbody">
+                          <div className="llabel" style={{ fontSize: 13 }}>{evTitle(e)}</div>
+                          <div className="setsub">{relDayLabel(e.date, t)}{e.kind === "colle" ? ` · ${e.time} · ${e.who}` : ""}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="panel">
+                    <h3>Ideas for this weekend</h3>
+                    {weSuggestions.map((sg) => {
+                      const placed = weBlocks.some((b) => b.label === sg.label);
+                      return (
+                        <div className="drow" key={sg.key} draggable={!placed} style={{ cursor: placed ? "default" : "grab" }}
+                          onDragStart={(e) => { dragRef.current = { suggestion: sg, grab: 0 }; e.dataTransfer.setData("text/plain", sg.label); }}>
+                          <span className="pdot" style={{ background: sg.color }} aria-hidden="true" />
+                          <div className="lbody">
+                            <div className={`llabel ${placed ? "done" : ""}`} style={{ fontSize: 13 }}>{sg.label}</div>
+                            <div className="setsub">{fmtLen(sg.dur)} · {sg.why}</div>
+                          </div>
+                          {placed ? <span className="esttag">placed ✓</span>
+                            : <button className="laction" onClick={() => placeSuggestion(sg)}>place</button>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {renderOldTasks(weTarget)}
+                </div>
+              </div>
+            )}
+
+            {calView === "month" && (
+              <div className="mgrid" role="grid" aria-label={calTitle}>
+                {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d} className="mhead" role="columnheader">{d}</div>)}
+                {monthGrid.map((ds) => {
+                  const evs = AGENDA.filter((e) => e.date === ds);
+                  const bl = blocksOn(ds);
+                  const inMonth = Number(ds.split("-")[1]) === calM;
+                  const wd = (new Date(ds + "T12:00:00").getDay() + 6) % 7;
+                  return (
+                    <button key={ds} className={`mcell ${inMonth ? "" : "out"} ${ds === t ? "today" : ""} ${wd >= 5 ? "we" : ""} ${ds < t ? "past" : ""}`}
+                      onClick={() => { setCalAnchor(ds); setCalViewSaved(wd >= 5 ? "weekend" : "week"); }}
+                      aria-label={`${enDay(ds).long}: ${evs.map(evTitle).join(", ") || "nothing on the colloscope"}${bl.length ? `, ${bl.length} block${bl.length > 1 ? "s" : ""}` : ""}`}>
+                      <span className="mday">{Number(ds.slice(8))}</span>
+                      {evs.map((e) => (
+                        <span key={e.id} className={`cal-pill ${e.kind}`} style={{ "--c": SUBJECTS[e.subj].color }}>
+                          {e.kind === "colle" ? `${e.time} ${SUBJECTS[e.subj].label} khôlle` : e.label}
+                        </span>
+                      ))}
+                      {bl.length > 0 && <span className="mmore">▦ {bl.length} block{bl.length > 1 ? "s" : ""} · {fmtLen(plannedMin(ds))}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {calView === "list" && (<>
+            <div className="toolbar" role="group" aria-label="Filter the planner">
+              {[["all", "All"], ["colle", "Khôlles"], ["ds", "Supervised tests (DS)"]].map(([k, lbl]) => (
                 <button key={k} className={`chip ${planFilter === k ? "on" : ""}`} onClick={() => setPlanFilter(k)} aria-pressed={planFilter === k}>{lbl}</button>
               ))}
               {planPastCount > 0 && (
                 <button className="chip" style={{ marginLeft: "auto" }} onClick={() => setShowPast(!showPast)} aria-pressed={showPast}>
-                  {showPast ? "Masquer le passé" : `Voir le passé (${planPastCount})`}
+                  {showPast ? "Hide past" : `Show past (${planPastCount})`}
                 </button>
               )}
             </div>
 
-            {planWeeks.length === 0 && <div className="panel"><div className="empty" style={{ padding: "14px 0" }}>Rien de prévu dans cette vue.</div></div>}
+            {planWeeks.length === 0 && <div className="panel"><div className="empty" style={{ padding: "14px 0" }}>Nothing planned in this view.</div></div>}
             {planWeeks.map((w) => {
               const wkNo = COLLE_WEEKS.indexOf(w.mon) + 1;
               return (
                 <div className="panel agenda-week" key={w.mon}>
                   <div className="agenda-weekhead">
-                    <span>Semaine du {frDay(w.mon).long}</span>
-                    {wkNo > 0 && <span className="wk">colloscope S{wkNo}</span>}
+                    <span>Week of {enDay(w.mon).long}</span>
+                    {wkNo > 0 && <span className="wk">colloscope week {wkNo}</span>}
                   </div>
                   {w.days.map((d) => {
-                    const f = frDay(d.date);
+                    const f = enDay(d.date);
                     const isToday = d.date === t;
                     const allPast = d.events.every(evPast);
                     return (
@@ -2447,11 +2904,11 @@ export default function Calibre() {
                                 <div className="lbody">
                                   <div className="llabel">{evTitle(e)}</div>
                                   <div className="setsub" style={{ marginTop: 2 }}
-                                    title={e.q ? "Salle lue dans une écriture manuscrite — à vérifier sur le colloscope" : undefined}>{evMeta(e)}</div>
+                                    title={e.q ? "Room read from handwriting — check it on the colloscope" : undefined}>{evMeta(e)}</div>
                                 </div>
-                                {isToday && !past && <span className="phase-chip current">AUJOURD'HUI</span>}
-                                {!isToday && !past && n <= 14 && <span className="esttag">{n === 1 ? "demain" : `dans ${n} j`}</span>}
-                                {past && <span className="esttag">passé</span>}
+                                {isToday && !past && <span className="phase-chip current">TODAY</span>}
+                                {!isToday && !past && n <= 14 && <span className="esttag">{n === 1 ? "tomorrow" : `in ${n} days`}</span>}
+                                {past && <span className="esttag">past</span>}
                               </div>
                             );
                           })}
@@ -2464,9 +2921,10 @@ export default function Calibre() {
             })}
             {planFilter !== "ds" && (
               <p className="setsub" style={{ marginTop: 4 }}>
-                Le colloscope du semestre 2 n'est pas encore dans l'app — il sera à ajouter dès réception. Les salles suivies d'un « ? » sont lues dans une écriture manuscrite : à vérifier.
+                The semester 2 colloscope isn't in the app yet — add it once you receive it. Rooms followed by "?" were read from handwriting: double-check them.
               </p>
             )}
+            </>)}
           </>
         )}
 
@@ -2474,63 +2932,63 @@ export default function Calibre() {
         {tab === "program" && (
           <>
             <h1 className="h1">Programme</h1>
-            <p className="sub">MPSI Janson de Sailly → MP✦ → l'X ou CentraleSupélec. Concours 2028.</p>
+            <p className="sub">MPSI Janson de Sailly → MP✦ → X or CentraleSupélec. Entrance exams 2028.</p>
 
             <div className="cards" style={{ maxWidth: 720 }}>
-              <div className="card"><div className="cn">{daysToEcrits}</div><div className="cl">JOURS AVANT LES ÉCRITS</div></div>
+              <div className="card"><div className="cn">{daysToEcrits}</div><div className="cl">DAYS UNTIL THE WRITTEN EXAMS</div></div>
               <div className="card">
                 <div className="cn">{PROGRAM.reduce((a, p) => a + phaseAllItems(p).filter((it) => data.programDone[it.id]).length, 0)}<span style={{ fontSize: 15, color: "var(--slate)" }}> / {PROGRAM.reduce((a, p) => a + phaseAllItems(p).length, 0)}</span></div>
-                <div className="cl">JALONS FRANCHIS</div>
+                <div className="cl">MILESTONES REACHED</div>
               </div>
               <div className="card">
                 <div className="cn" style={{ fontSize: 16, lineHeight: 1.3, paddingTop: 6 }}>{currentPhase.title.split("—")[0].trim()}</div>
-                <div className="cl">PHASE EN COURS</div>
+                <div className="cl">CURRENT PHASE</div>
               </div>
             </div>
 
             <div className="panel">
-              <h3>Arsenal</h3>
+              <h3>Toolkit</h3>
               <div className="drow">
                 <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}>Ellipses — Maths MPSI/MP2I, 6ᵉ édition (Prépas Sciences)</div>
-                  <div className="setsub">Par chapitre : cours résumé → méthodes → Vrai/Faux → exos. Les « exos-minutes » chaque matin.</div>
+                  <div className="llabel" style={{ fontSize: 13 }}>Ellipses — Maths MPSI/MP2I, 6th edition (Prépas Sciences)</div>
+                  <div className="setsub">Per chapter: course summary → methods → True/False → exercises. The quick exercises every morning.</div>
                 </div>
               </div>
               <div className="drow">
                 <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}><a href={DRIVE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>Le Drive de prépa ↗</a></div>
-                  <div className="setsub">Polys, DS et fiches — un dossier par chapitre, rangé le jour même.</div>
+                  <div className="llabel" style={{ fontSize: 13 }}><a href={DRIVE_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>The prépa Drive ↗</a></div>
+                  <div className="setsub">Handouts, DS and summary sheets — one folder per chapter, filed the same day.</div>
                 </div>
               </div>
               <div className="drow">
                 <div className="lbody">
                   <div className="llabel" style={{ fontSize: 13 }}>
-                    <a href={POLY_LLG_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>Poly de Louis-le-Grand ↗</a>
+                    <a href={POLY_LLG_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>Louis-le-Grand handout ↗</a>
                     {" · "}
-                    <a href={POLY_LLG_CORR_URL} target="_blank" rel="noreferrer" style={{ color: "var(--slate)" }}>corrigé ↗</a>
+                    <a href={POLY_LLG_CORR_URL} target="_blank" rel="noreferrer" style={{ color: "var(--slate)" }}>solutions ↗</a>
                   </div>
-                  <div className="setsub">« Mathématiques : du lycée aux CPGE » (LLG & Henri-IV) — le travail de cet été, chaque exercice rédigé au propre. Le corrigé se consulte après avoir cherché, jamais avant.</div>
+                  <div className="setsub">"Mathématiques : du lycée aux CPGE" (LLG & Henri-IV) — this summer's work, every exercise written up neatly. Look at the solutions after trying, never before.</div>
                 </div>
               </div>
               <div className="drow">
                 <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}><a href={QCM_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>QCM d'auto-évaluation ↗</a></div>
-                  <div className="setsub">Les modules QCM du prof — niveau terminale : l'état des lieux des deux premières semaines, chaque trou repéré puis comblé.</div>
+                  <div className="llabel" style={{ fontSize: 13 }}><a href={QCM_URL} target="_blank" rel="noreferrer" style={{ color: "var(--brass)" }}>Self-assessment quizzes (QCM) ↗</a></div>
+                  <div className="setsub">The teacher's QCM modules — terminale level: the check-up of the first two weeks, every gap found then filled.</div>
                 </div>
               </div>
               <div className="drow">
                 <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}>Les 3 œuvres du programme de français-philo</div>
-                  <div className="setsub">Lecture active : crayon en main, carnet de citations classées par thème, fiche de synthèse par œuvre. Une œuvre ≈ 2 semaines.</div>
+                  <div className="llabel" style={{ fontSize: 13 }}>The 3 set works of the French-philosophy syllabus</div>
+                  <div className="setsub">Active reading: pencil in hand, quotation notebook sorted by theme, one synthesis sheet per work. One work ≈ 2 weeks.</div>
                 </div>
               </div>
               <div className="drow">
                 <div className="lbody">
-                  <div className="llabel" style={{ fontSize: 13 }}>Physique — cours de terminale & annales</div>
-                  <div className="setsub">Tes cours de l'année + sujets de bac (dans le Drive) : deux semaines de consolidation, puis le programme MPSI (oscillateur, circuits, optique, signaux) dès la 3ᵉ semaine.</div>
+                  <div className="llabel" style={{ fontSize: 13 }}>Physics — terminale notes & past papers</div>
+                  <div className="setsub">Your notes from the year + bac papers (in the Drive): two weeks of consolidation, then the MPSI syllabus (oscillator, circuits, optics, signals) from week 3.</div>
                 </div>
               </div>
-              <button className="quiet" onClick={adoptRhythm}>Adopter le rythme prépa (projets + habitudes)</button>
+              <button className="quiet" onClick={adoptRhythm}>Adopt the prépa rhythm (projects + habits)</button>
             </div>
 
             {PROGRAM.map((p) => {
@@ -2541,13 +2999,13 @@ export default function Calibre() {
                 <div className="panel" key={p.id} style={{ opacity: st === "done" ? 0.65 : 1, borderColor: st === "current" ? "var(--steel-strong)" : undefined }}>
                   <div className="phase-head">
                     <h3 style={{ margin: 0 }}>{p.title}</h3>
-                    <span className={`phase-chip ${st}`}>{st === "done" ? "FAIT" : st === "current" ? "EN COURS" : "À VENIR"}</span>
+                    <span className={`phase-chip ${st}`}>{st === "done" ? "DONE" : st === "current" ? "CURRENT" : "UPCOMING"}</span>
                     <span className="esttag" style={{ marginLeft: "auto" }}>{done}/{totalItems}</span>
                   </div>
                   <div className="setsub" style={{ margin: "6px 0 12px" }}>
                     {p.period.map((ds) => {
                       const [y, m, d] = ds.split("-").map(Number);
-                      return new Date(y, m - 1, d).toLocaleDateString("fr-FR", { month: "short", year: "numeric" });
+                      return new Date(y, m - 1, d).toLocaleDateString("en-GB", { month: "short", year: "numeric" });
                     }).join(" → ")} · {p.focus}
                   </div>
                   {p.items.map((it) => {
@@ -2555,7 +3013,7 @@ export default function Calibre() {
                     return (
                       <div className="drow" key={it.id}>
                         <button className={`tick ${isDone ? "on" : ""}`} onClick={() => toggleProgramItem(it.id)}
-                          role="checkbox" aria-checked={isDone} aria-label={`Marquer « ${it.label} »`}>
+                          role="checkbox" aria-checked={isDone} aria-label={`Mark "${it.label}"`}>
                           {isDone ? "✓" : ""}
                         </button>
                         <div className={`llabel ${isDone ? "done" : ""}`} style={{ fontSize: 13, flex: 1 }}>{it.label}</div>
@@ -2572,7 +3030,7 @@ export default function Calibre() {
                         <div className="phase-head" style={{ marginBottom: 2 }}>
                           <span className="week-title">{w.title}</span>
                           <span className="esttag">{fmtDue(w.period[0])} → {fmtDue(w.period[1])}</span>
-                          {isNow && <span className="phase-chip current">CETTE SEMAINE</span>}
+                          {isNow && <span className="phase-chip current">THIS WEEK</span>}
                           <span className="esttag" style={{ marginLeft: "auto" }}>{wDone}/{w.items.length}</span>
                         </div>
                         {w.items.map((it) => {
@@ -2580,7 +3038,7 @@ export default function Calibre() {
                           return (
                             <div className="drow" key={it.id}>
                               <button className={`tick ${isDone ? "on" : ""}`} onClick={() => toggleProgramItem(it.id)}
-                                role="checkbox" aria-checked={isDone} aria-label={`Marquer « ${it.label} »`}>
+                                role="checkbox" aria-checked={isDone} aria-label={`Mark "${it.label}"`}>
                                 {isDone ? "✓" : ""}
                               </button>
                               <div className={`llabel ${isDone ? "done" : ""}`} style={{ fontSize: 13, flex: 1 }}>{it.label}</div>
@@ -2593,86 +3051,6 @@ export default function Calibre() {
                 </div>
               );
             })}
-          </>
-        )}
-
-        {/* TASKS */}
-        {tab === "tasks" && (
-          <>
-            <h1 className="h1">Manifest</h1>
-            <p className="sub">{stats.doneAll} of {data.tasks.length} entries cleared · {stats.clearedToday} today.</p>
-            <div className="toolbar" role="group" aria-label="Filter tasks">
-              {["all", "active", "done", ...data.projects.map((p) => p.name)].map((f) => (
-                <button key={f} className={`chip ${filter === f ? "on" : ""}`} onClick={() => setFilter(f)} aria-pressed={filter === f}>
-                  {f === "all" ? "All" : f === "active" ? "Active" : f === "done" ? "Cleared" : f}
-                </button>
-              ))}
-            </div>
-            <div className="ledger">
-              {sorted.length === 0 && <div className="empty">Nothing here. Add an entry below.</div>}
-              {sorted.map((tk) => {
-                const overdue = tk.due && !tk.done && tk.due < t;
-                if (editingId === tk.id) {
-                  return (
-                    <div className="lrow" key={tk.id}>
-                      <div className="lbody">
-                        <div className="composer" style={{ marginTop: 0 }}>
-                          <input className="inp" style={{ flex: 1, minWidth: 150 }} value={edit.label} autoFocus aria-label="Task label"
-                            onChange={(e) => setEdit({ ...edit, label: e.target.value })}
-                            onKeyDown={(e) => { if (e.key === "Enter") saveEdit(); if (e.key === "Escape") setEditingId(null); }} />
-                          <select className="inp" value={edit.priority} onChange={(e) => setEdit({ ...edit, priority: e.target.value })} aria-label="Priority">
-                            <option value="high">High</option><option value="med">Med</option><option value="low">Low</option>
-                          </select>
-                          <select className="inp" value={edit.project} onChange={(e) => setEdit({ ...edit, project: e.target.value })} aria-label="Project">
-                            {!data.projects.some((p) => p.name === edit.project) && <option value={edit.project}>{edit.project || "—"}</option>}
-                            {data.projects.map((p) => <option key={p.name}>{p.name}</option>)}
-                          </select>
-                          <input type="date" className="inp" value={edit.due} onChange={(e) => setEdit({ ...edit, due: e.target.value })} aria-label="Due date" />
-                          <input className="inp" style={{ width: 76 }} type="number" min="1" max="20" placeholder="Est ◉" aria-label="Estimated sessions"
-                            value={edit.est} onChange={(e) => setEdit({ ...edit, est: e.target.value })} />
-                        </div>
-                      </div>
-                      <button className="laction" onClick={saveEdit}>save</button>
-                      <button className="laction" onClick={() => setEditingId(null)}>cancel</button>
-                    </div>
-                  );
-                }
-                return (
-                  <div className="lrow" key={tk.id}>
-                    <button className={`tick ${tk.done ? "on" : ""}`} onClick={() => toggleTask(tk.id)}
-                      role="checkbox" aria-checked={tk.done} aria-label={`Mark "${tk.label}" ${tk.done ? "not done" : "done"}`}>
-                      {tk.done ? "✓" : ""}
-                    </button>
-                    <div className="lbody">
-                      <div className={`llabel ${tk.done ? "done" : ""}`}>{tk.label}</div>
-                      <div className="lmeta">
-                        <span className="badge" style={{ background: `color-mix(in srgb, ${PRIORITY[tk.priority].color} 14%, transparent)`, color: PRIORITY[tk.priority].color }}>{PRIORITY[tk.priority].label}</span>
-                        <span className="proj"><span className="pdot" style={{ background: projColor(tk.project) }} />{tk.project}</span>
-                        {tk.due && <span className={`duetag ${overdue ? "over" : ""}`}>{overdue ? "overdue · " : "due "}{fmtDue(tk.due)}</span>}
-                        {(tk.est || sessCount[tk.id]) && <span className="esttag">◉ {sessCount[tk.id] || 0}{tk.est ? `/${tk.est}` : ""}</span>}
-                      </div>
-                    </div>
-                    {!tk.done && <button className="laction" onClick={() => setActiveFocus(tk.id)}>focus</button>}
-                    <button className="laction" onClick={() => startEdit(tk)} aria-label={`Edit "${tk.label}"`}>edit</button>
-                    <button className="laction del" onClick={() => delTask(tk.id)} aria-label={`Remove "${tk.label}"`}>remove</button>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="composer">
-              <input id="new-task-input" className="inp" style={{ flex: 1, minWidth: 180 }} placeholder="New entry…" aria-label="New task" value={newTask}
-                onChange={(e) => setNewTask(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTask()} />
-              <select className="inp" value={newPriority} onChange={(e) => setNewPriority(e.target.value)} aria-label="Priority">
-                <option value="high">High</option><option value="med">Med</option><option value="low">Low</option>
-              </select>
-              <select className="inp" value={newProject || data.projects[0]?.name || ""} onChange={(e) => setNewProject(e.target.value)} aria-label="Project">
-                {data.projects.map((p) => <option key={p.name}>{p.name}</option>)}
-              </select>
-              <input type="date" className="inp" value={newDue} onChange={(e) => setNewDue(e.target.value)} aria-label="Due date (optional)" />
-              <input className="inp" style={{ width: 76 }} type="number" min="1" max="20" placeholder="Est ◉" aria-label="Estimated sessions (optional)"
-                value={newEst} onChange={(e) => setNewEst(e.target.value)} />
-              <button className="addbtn" onClick={addTask}>Add</button>
-            </div>
           </>
         )}
 
@@ -2877,7 +3255,7 @@ export default function Calibre() {
                 );
               })()}
               <div className="card"><div className="cn">{stats.bestStreak}</div><div className="cl">TOP STREAK</div></div>
-              <div className="card"><div className="cn">{stats.clearedToday}</div><div className="cl">CLEARED TODAY</div></div>
+              <div className="card"><div className="cn">{stats.clearedToday}</div><div className="cl">BLOCKS DONE TODAY</div></div>
             </div>
 
             <div className="panel">
@@ -2997,18 +3375,18 @@ export default function Calibre() {
               <div className="setrow">
                 <div>
                   <div className="setlbl">Reminders</div>
-                  <div className="setsub">Wind-down 30 min before target bedtime · "log your night" nudge after you wake up · due-entry nudge in the morning. Works while the app is open.</div>
+                  <div className="setsub">Wind-down 30 min before target bedtime · "log your night" nudge after you wake up · a nudge 5 min before each calendar block. Works while the app is open.</div>
                 </div>
                 <button className={`toggle ${S.reminders ? "on" : ""}`} onClick={toggleReminders}
                   role="switch" aria-checked={S.reminders} aria-label="Reminders" />
               </div>
               <div className="setrow">
                 <div>
-                  <div className="setlbl">Thème clair « Ciel »</div>
-                  <div className="setsub">Fond bleu ciel, panneaux clairs — plus lisible en plein jour. Le thème Nuit reste le défaut.</div>
+                  <div className="setlbl">Light theme "Ciel"</div>
+                  <div className="setsub">Sky-blue background, light panels — easier to read in daylight. The Nuit theme stays the default.</div>
                 </div>
                 <button className={`toggle ${S.theme === "ciel" ? "on" : ""}`} onClick={() => setS({ theme: S.theme === "ciel" ? "nuit" : "ciel" })}
-                  role="switch" aria-checked={S.theme === "ciel"} aria-label="Thème clair Ciel" />
+                  role="switch" aria-checked={S.theme === "ciel"} aria-label="Light Ciel theme" />
               </div>
             </div>
 
@@ -3048,35 +3426,35 @@ export default function Calibre() {
               <h3>Anki</h3>
               <div className="setrow" style={{ paddingTop: 0 }}>
                 <div>
-                  <div className="setlbl">Relier Anki sur cet ordinateur</div>
-                  <div className="setsub">Cartes à revoir, révisions du jour et série sur l'écran Today. Réglage propre à cet appareil — Anki (version ordinateur) doit être ouvert.</div>
+                  <div className="setlbl">Connect Anki on this computer</div>
+                  <div className="setsub">Cards to review, today's reviews and your streak on the Today screen. Set per device — Anki (desktop version) must be open.</div>
                 </div>
                 <button className={`toggle ${anki.cfg.on ? "on" : ""}`} onClick={() => anki.setCfg({ on: !anki.cfg.on })}
-                  role="switch" aria-checked={anki.cfg.on} aria-label="Relier Anki" />
+                  role="switch" aria-checked={anki.cfg.on} aria-label="Connect Anki" />
               </div>
               {anki.cfg.on && (
                 <>
                   <div className="setrow">
                     <div className="setsub" style={{ color: anki.state.status === "error" ? "var(--crimson)" : anki.state.status === "ok" ? "var(--jade)" : undefined }}>
-                      {anki.state.status === "ok" && `Connecté · ${anki.decks.length} paquet${anki.decks.length > 1 ? "s" : ""}`}
-                      {anki.state.status === "loading" && "Connexion…"}
+                      {anki.state.status === "ok" && `Connected · ${anki.decks.length} deck${anki.decks.length > 1 ? "s" : ""}`}
+                      {anki.state.status === "loading" && "Connecting…"}
                       {anki.state.status === "error" && anki.state.msg}
                     </div>
-                    <button className="quiet" style={{ marginTop: 0 }} onClick={anki.refresh}>Tester la connexion</button>
+                    <button className="quiet" style={{ marginTop: 0 }} onClick={anki.refresh}>Test the connection</button>
                   </div>
                   {anki.state.status === "ok" && (
                     <>
                       <div className="setrow">
-                        <div><div className="setlbl">Paquet suivi</div><div className="setsub">Sous-paquets inclus. La série de jours porte toujours sur tout Anki.</div></div>
-                        <select className="inp" value={anki.cfg.deck} onChange={(e) => anki.setCfg({ deck: e.target.value })} aria-label="Paquet Anki suivi">
-                          <option value="">Tous les paquets</option>
+                        <div><div className="setlbl">Tracked deck</div><div className="setsub">Subdecks included. The day streak always covers all of Anki.</div></div>
+                        <select className="inp" value={anki.cfg.deck} onChange={(e) => anki.setCfg({ deck: e.target.value })} aria-label="Tracked Anki deck">
+                          <option value="">All decks</option>
                           {anki.decks.map((d) => <option key={d} value={d}>{d}</option>)}
                         </select>
                       </div>
                       {!data.habits.some((h) => /anki/i.test(h.name)) && (
                         <div className="setrow">
-                          <div><div className="setlbl">Habitude « Anki »</div><div className="setsub">Cochée automatiquement quand tu as fini ta file du jour.</div></div>
-                          <button className="quiet" style={{ marginTop: 0 }} onClick={addAnkiHabit}>Créer l'habitude</button>
+                          <div><div className="setlbl">"Anki" habit</div><div className="setsub">Ticked automatically when you finish today's queue.</div></div>
+                          <button className="quiet" style={{ marginTop: 0 }} onClick={addAnkiHabit}>Create the habit</button>
                         </div>
                       )}
                     </>
@@ -3084,13 +3462,13 @@ export default function Calibre() {
                 </>
               )}
               <details className="anki-help">
-                <summary>Installation (une seule fois)</summary>
+                <summary>Setup (once)</summary>
                 <ol className="setsub" style={{ lineHeight: 1.7, paddingLeft: 18, margin: "8px 0 0" }}>
-                  <li>Dans Anki : Outils → Extensions → Obtenir des extensions → code <b className="mono">2055492159</b> (AnkiConnect), puis redémarre Anki.</li>
-                  <li>Outils → Extensions → AnkiConnect → Config : ajoute cette adresse à la liste.</li>
+                  <li>In Anki: Tools → Add-ons → Get Add-ons → code <b className="mono">2055492159</b> (AnkiConnect), then restart Anki.</li>
+                  <li>Tools → Add-ons → AnkiConnect → Config: add this address to the list.</li>
                 </ol>
                 <pre className="anki-cfg">{`"webCorsOriginList": ["http://localhost", "${typeof window !== "undefined" ? window.location.origin : ""}"]`}</pre>
-                <div className="setsub">3. Laisse Anki ouvert, utilise Chrome, Edge ou Firefox. À la première connexion, le navigateur peut demander l'autorisation d'accéder à ton réseau local : accepte.</div>
+                <div className="setsub">3. Leave Anki open and use Chrome, Edge or Firefox. On the first connection, the browser may ask for permission to access your local network: accept.</div>
               </details>
             </div>
 
@@ -3133,7 +3511,7 @@ export default function Calibre() {
             <div className="panel">
               <h3>Shortcuts</h3>
               <div className="setsub">
-                <span className="kbd">Space</span> wind / pause · <span className="kbd">1–8</span> switch tabs · <span className="kbd">N</span> new entry
+                <span className="kbd">Space</span> wind / pause · <span className="kbd">1–{NAV.length}</span> switch tabs · <span className="kbd">N</span> new block
               </div>
             </div>
 
@@ -3146,12 +3524,60 @@ export default function Calibre() {
             <button className="danger" onClick={() => { if (confirm("Reset all Calibre data? This clears every task, habit, session and note. It cannot be undone.")) save(emptyData()); }}>
               Reset all data
             </button>
-            <button className="quiet" onClick={() => { if (data.tasks.length === 0 || confirm("Replace current data with sample data?")) save(demoData()); }}>
+            <button className="quiet" onClick={() => { if ((data.tasks.length === 0 && data.blocks.length === 0) || confirm("Replace current data with sample data?")) save(demoData()); }}>
               Load sample data
             </button>
           </>
         )}
       </div>
+
+      {blockEd && (() => {
+        const ed = blockEd;
+        const s0 = /^\d{2}:\d{2}$/.test(ed.start) ? hhmmToMin(ed.start) : null;
+        const clash = s0 == null ? [] : [
+          ...AGENDA.filter((e) => e.kind === "colle" && e.date === ed.date && s0 < hhmmToMin(e.time) + COLLE_MIN && s0 + ed.dur > hhmmToMin(e.time))
+            .map((e) => `${evTitle(e)} at ${e.time}`),
+          ...AGENDA.filter((e) => e.kind === "ds" && e.date === ed.date).map((e) => `${e.label} that day`),
+          ...data.blocks.filter((b) => b.id !== ed.id && b.date === ed.date && s0 < hhmmToMin(b.start) + b.dur && s0 + ed.dur > hhmmToMin(b.start))
+            .map((b) => `"${blockLabel(b)}" at ${b.start}`),
+        ];
+        const durs = DUR_CHOICES.includes(ed.dur) ? DUR_CHOICES : [...DUR_CHOICES, ed.dur].sort((a, b) => a - b);
+        return (
+          <div className="modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) setBlockEd(null); }}>
+            <div className="modal" role="dialog" aria-modal="true" aria-labelledby="blk-title"
+              onKeyDown={(e) => { if (e.key === "Escape") setBlockEd(null); }}>
+              <h3 id="blk-title">{ed.id ? "Edit block" : "New block"}</h3>
+              <input className="inp" autoFocus placeholder="What? e.g. Exercises ch. 7, physics homework…" aria-label="Block title"
+                value={ed.label} onChange={(e) => setBlockEd({ ...ed, label: e.target.value })}
+                onKeyDown={(e) => { if (e.key === "Enter") saveBlock(); }} />
+              <div className="modal-row">
+                <input type="date" className="inp" aria-label="Day" value={ed.date} onChange={(e) => setBlockEd({ ...ed, date: e.target.value })} />
+                <input type="time" className="inp" aria-label="Start" step="900" value={ed.start} onChange={(e) => setBlockEd({ ...ed, start: e.target.value })} />
+              </div>
+              <div className="toolbar" role="group" aria-label="Duration">
+                {durs.map((d) => (
+                  <button key={d} className={`chip ${ed.dur === d ? "on" : ""}`} onClick={() => setBlockEd({ ...ed, dur: d })} aria-pressed={ed.dur === d}>{fmtLen(d)}</button>
+                ))}
+              </div>
+              <select className="inp" aria-label="Project" value={ed.project || ""} onChange={(e) => setBlockEd({ ...ed, project: e.target.value })}>
+                <option value="">No project</option>
+                {data.projects.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+              </select>
+              <div className="setsub">
+                {s0 != null && <>{enDay(ed.date || t).long} · {fmtHM(s0)} → {fmtHM(s0 + ed.dur)}</>}
+              </div>
+              {clash.length > 0 && <div className="modal-warn">Overlaps: {clash.join(" · ")}</div>}
+              <div className="modal-actions">
+                {ed.id && <button className="laction del" onClick={() => delBlock(ed.id)}>delete</button>}
+                {ed.id && <button className="laction" onClick={() => { toggleBlock(ed.id); setBlockEd(null); }}>{ed.done ? "mark as to do" : "mark done ✓"}</button>}
+                <span style={{ flex: 1 }} />
+                <button className="quiet" style={{ margin: 0 }} onClick={() => setBlockEd(null)}>Cancel</button>
+                <button className="addbtn" onClick={saveBlock} disabled={!ed.label.trim()}>Save</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {toast && (
         <div className="toast" role="status">
