@@ -1657,6 +1657,8 @@ export default function Calibre() {
       last7.push({ ds, mins, sleep: data.sleepLog[ds]?.hours || 0 });
     }
     const todayMins = last7[6].mins;
+    /* full countdowns finished today (not partial stops or time added by hand) */
+    const sessionsToday = data.sessions.filter((s) => s.date === last7[6].ds && s.mode === "work" && !s.partial && !s.manual).length;
     const logged = last7.filter((d) => d.sleep > 0);
     const avgSleep = logged.length ? logged.reduce((a, d) => a + d.sleep, 0) / logged.length : 0;
     const clearedToday = data.blocks.filter((b) => b.done && b.date === todayStr()).length;
@@ -1671,7 +1673,7 @@ export default function Calibre() {
       }
     });
     const projectRows = Object.entries(byProject).sort((a, b) => b[1] - a[1]);
-    return { last7, todayMins, avgSleep, clearedToday, bestStreak, projectRows };
+    return { last7, todayMins, sessionsToday, avgSleep, clearedToday, bestStreak, projectRows };
   }, [data]);
 
   /* Insights tab: same shape of derived numbers as `stats`, but over a
@@ -2632,7 +2634,7 @@ export default function Calibre() {
                 </div>
                 <div className="stat-row">
                   <div className="stat"><div className="num">{stats.todayMins}</div><div className="lbl">MIN TODAY</div></div>
-                  <div className="stat"><div className="num">{data.completedSessions}</div><div className="lbl">SESSIONS</div></div>
+                  <div className="stat"><div className="num">{stats.sessionsToday}</div><div className="lbl">SESSIONS TODAY</div></div>
                   <div className="stat"><div className="num">{Math.round(data.focusMinutesTotal / 60)}h</div><div className="lbl">ALL-TIME</div></div>
                 </div>
                 <div className="forgot">
