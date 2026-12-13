@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { supabase } from "./supabase";
+import { readSchoolCache, fetchSchool } from "./school";
 import { GCAL_CLIENT_ID, ON_KEY as GCAL_ON_KEY, getToken as gcalToken, reconcile as gcalReconcile, disconnect as gcalDisconnect } from "./gcal";
 
 /* ============================================================
@@ -685,88 +686,13 @@ const PROGRAM = [
 ];
 
 /* ====== COLLOSCOPE & DS — Sup MPSI 2, Janson de Sailly, 2026/27 ======
-   Transcribed from the printed colloscope (semestre 1, group 2) and the
-   annotated DS calendar. Static school data: not edited in-app, not synced.
-   Khôlles are stored as (week, weekday) exactly as in the colloscope and
-   the calendar date is computed, so a misread date can't slip in. */
+   The data lives in the user's Supabase tables (colle_weeks, colles,
+   ds_dates — see supabase-school.sql and school.js), not in this file.
+   Khôlles are stored as (week, weekday) and the calendar date is computed,
+   so a misread date can't slip in. */
 const COLLE_GROUP = 2;
-/* Monday of colloscope weeks 1…16 (weeks 6 and 13 follow the Toussaint /
-   Christmas breaks, hence the gaps). */
-const COLLE_WEEKS = [
-  "2026-09-14", "2026-09-21", "2026-09-28", "2026-10-05", "2026-10-12", "2026-11-02", "2026-11-09", "2026-11-16",
-  "2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14", "2027-01-04", "2027-01-11", "2027-01-18", "2027-01-25",
-];
-/* [subject, colloscope week, weekday (1 = Monday … 5 = Friday), time, colleur, room, room read uncertainly?] */
-const COLLES_RAW = [
-  ["maths", 1, 4, "18:00", "M. Jansonnie", "P010"],
-  ["maths", 2, 4, "17:00", "M. Dat", "P102"],
-  ["maths", 3, 4, "18:00", "M. Devulder", "L06"],
-  ["maths", 4, 1, "17:00", "Mme Lambert", "L013"],
-  ["maths", 5, 4, "17:00", "Mme Michot", "L001"],
-  ["maths", 6, 1, "18:00", "M. Pasquignon", "L017"],
-  ["maths", 7, 4, "18:00", "Mme Saint-André", "L010"],
-  ["maths", 8, 3, "18:00", "M. Millet", "L025"],
-  ["maths", 9, 4, "17:00", "M. Jansonnie", "P010"],
-  ["maths", 10, 4, "18:00", "M. Dat", "P102"],
-  ["maths", 11, 4, "17:00", "M. Cavezian", "P08105", true],
-  ["maths", 12, 1, "18:00", "Mme Lambert", "L013"],
-  ["maths", 13, 4, "18:00", "Mme Michot", "L001"],
-  ["maths", 14, 3, "18:00", "M. Pasquignon", "P101"],
-  ["maths", 15, 4, "17:00", "Mme Saint-André", "L010"],
-  ["maths", 16, 3, "17:00", "M. Millet", "L025"],
-  ["physique", 2, 3, "18:00", "M. Maindon", "L216 B"],
-  ["physique", 4, 4, "18:00", "M. Labousse", "L116"],
-  ["physique", 6, 2, "18:00", "Mme Passicos", "L216 G"],
-  ["physique", 8, 1, "17:00", "M. Vouillot", "L216 F"],
-  ["physique", 10, 3, "17:00", "M. Maindon", "L216 B"],
-  ["physique", 12, 4, "17:00", "M. Labousse", "L116"],
-  ["physique", 14, 2, "17:00", "Mme Passicos", "L216 G"],
-  ["physique", 16, 1, "18:00", "M. Vouillot", "L216"],
-  ["anglais", 1, 3, "17:00", "M. Wood", "I11"],
-  ["anglais", 3, 2, "17:00", "Mme Delion", "L209"],
-  ["anglais", 5, 3, "17:00", "M. Uzan-Lévy", "L2?3", true],
-  ["anglais", 7, 3, "17:00", "M. Habran", "I07"],
-  ["anglais", 9, 3, "18:00", "M. Wood", "I11"],
-  ["anglais", 11, 3, "17:00", "Mme Delion", "L038"],
-  ["anglais", 13, 3, "17:00", "Mme Dumoulin", "L2211", true],
-  ["anglais", 15, 3, "18:00", "M. Habran", "I07"],
-];
-/* Highlighted days of the DS calendar: [date, subject, label].
-   Maths DS are the pink Fridays (the calendar prints "M#" on the Saturday
-   after them). No exam times are given on the calendar, so none are shown. */
-const DS_RAW = [
-  ["2026-09-25", "maths", "Maths DS #1"],
-  ["2026-10-03", "physique", "Physics DS #1"],
-  ["2026-10-15", "si", "CS test"],
-  ["2026-10-16", "maths", "Maths DS #2"],
-  ["2026-11-07", "physique", "Physics DS #2"],
-  ["2026-11-14", "si", "SI DS"],
-  ["2026-11-20", "maths", "Maths DS #3"],
-  ["2026-11-28", "francais", "French DS"],
-  ["2026-12-05", "physique", "Physics DS #3"],
-  ["2026-12-11", "maths", "Maths DS #4"],
-  ["2027-01-09", "si", "SI DS"],
-  ["2027-01-16", "physique", "Physics DS #4"],
-  ["2027-01-22", "maths", "Maths DS #5"],
-  ["2027-01-26", "anglais", "English test (LV1)"],
-  ["2027-02-06", "physique", "Physics DS #5"],
-  ["2027-02-26", "maths", "Maths DS #6"],
-  ["2027-03-06", "anglais", "English test (LV1)"],
-  ["2027-03-13", "physique", "Physics DS #6"],
-  ["2027-03-20", "si", "SI / CS DS"],
-  ["2027-03-26", "maths", "Maths DS #7"],
-  ["2027-04-03", "francais", "French DS"],
-  ["2027-04-24", "physique", "Physics DS #7"],
-  ["2027-05-03", "autre", "Marked day — to be confirmed"],
-  ["2027-05-14", "maths", "Maths DS #8"],
-  ["2027-05-22", "si", "SI / CS DS"],
-  ["2027-05-28", "francais", "French DS"],
-  ["2027-05-29", "physique", "Physics DS #8"],
-  ["2027-06-04", "maths", "Maths DS #9"],
-  ["2027-06-12", "physique", "Physics DS #9"],
-];
-/* fr: the project name the subject had before the app went English, so
-   projects created back then are still matched */
+/* Monday of colloscope weeks 1…N (index = week - 1); filled by applySchool. */
+let COLLE_WEEKS = [];
 const SUBJECTS = {
   maths: { label: "Maths", fr: "Maths", color: "var(--brass)" },
   physique: { label: "Physics", fr: "Physique", color: "#a98bff" },
@@ -812,16 +738,21 @@ const evTitle = (e) => (e.kind === "colle" ? COLLE_TITLE[e.subj] : e.label);
 
 /* every khôlle + DS in date order (a DS has no time, so it sorts before
    the evening khôlle of the same day) */
-const AGENDA = [
-  ...COLLES_RAW.map(([subj, wk, wd, time, who, room, q], i) => ({
-    id: `k${i}`, kind: "colle", subj, date: addDaysStr(COLLE_WEEKS[wk - 1], wd - 1), time, who, room, q: !!q, wk,
-  })),
-  ...DS_RAW.map(([date, subj, label], i) => ({ id: `d${i}`, kind: "ds", subj, date, label })),
-].sort((a, b) => (a.date + (a.time || "00:00")).localeCompare(b.date + (b.time || "00:00")));
+let AGENDA = [];
+function applySchool(raw) {
+  COLLE_WEEKS = raw.weeks;
+  AGENDA = [
+    ...raw.colles.filter(([, wk]) => raw.weeks[wk - 1]).map(([subj, wk, wd, time, who, room, q], i) => ({
+      id: `k${i}`, kind: "colle", subj, date: addDaysStr(raw.weeks[wk - 1], wd - 1), time, who, room, q: !!q, wk,
+    })),
+    ...raw.ds.map(([date, subj, label], i) => ({ id: `d${i}`, kind: "ds", subj, date, label })),
+  ].sort((a, b) => (a.date + (a.time || "00:00")).localeCompare(b.date + (b.time || "00:00")));
+}
+applySchool(readSchoolCache());
 
 /* ======================= CALENDAR (Planning) =======================
    User time blocks live in data.blocks and sync. Khôlles and DS come from
-   the static AGENDA above and are drawn read-only on top of them. */
+   the AGENDA above (from Supabase) and are drawn read-only on top of them. */
 const CAL_START = 7;   // first hour shown
 const CAL_END = 24;    // grid ends at midnight
 const COLLE_MIN = 60;  // a khôlle takes about an hour
@@ -1063,6 +994,16 @@ function YearHeatmap({ habits }) {
 export default function Calibre() {
   const { data, save, session, syncState } = useStore();
   const anki = useAnki();
+  /* khôlles + DS: cached copy renders instantly, Supabase refreshes it */
+  const [, bumpSchool] = useState(0);
+  useEffect(() => {
+    if (!session) return undefined;
+    let live = true;
+    fetchSchool().then((raw) => {
+      if (live && raw && (raw.colles.length || raw.ds.length)) { applySchool(raw); bumpSchool((n) => n + 1); }
+    });
+    return () => { live = false; };
+  }, [session]);
   /* Google Calendar push-sync (Calibre → Google, per device; see gcal.js) */
   const [gcal, setGcal] = useState(() => {
     let on = false;
