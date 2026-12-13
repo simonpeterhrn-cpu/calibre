@@ -73,6 +73,14 @@ const writeMap = (m) => { try { localStorage.setItem(MAP_KEY, JSON.stringify(m))
 function body(b) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [y, mo, d] = b.date.split("-").map(Number);
+  if (!b.start) { // no time (e.g. a DS): all-day event
+    const n = new Date(y, mo - 1, d + 1);
+    const nd = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+    return {
+      summary: b.label, description: b.project ? `Calibre · ${b.project}` : "Calibre",
+      start: { date: b.date }, end: { date: nd }, extendedProperties: { private: { calibre: "1" } },
+    };
+  }
   const [h, mi] = b.start.split(":").map(Number);
   const start = new Date(y, mo - 1, d, h, mi);
   const end = new Date(start.getTime() + b.dur * 60_000);

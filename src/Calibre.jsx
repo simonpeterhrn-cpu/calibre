@@ -995,7 +995,7 @@ export default function Calibre() {
   const { data, save, session, syncState } = useStore();
   const anki = useAnki();
   /* khôlles + DS: cached copy renders instantly, Supabase refreshes it */
-  const [, bumpSchool] = useState(0);
+  const [schoolV, bumpSchool] = useState(0);
   useEffect(() => {
     if (!session) return undefined;
     let live = true;
@@ -1010,20 +1010,29 @@ export default function Calibre() {
     try { on = localStorage.getItem(GCAL_ON_KEY) === "1"; } catch { /* ignore */ }
     return { on, ok: true, msg: "" };
   });
+  /* what goes to Google: the user's blocks plus the khôlles and DS (read-only
+     calendar items, given stable ids so edits in Supabase update the same event) */
+  const gcalItems = () => [
+    ...data.blocks,
+    ...AGENDA.map((e) => ({
+      id: `${e.kind}${e.date}${e.time || ""}${e.subj}`, date: e.date, start: e.time || "", dur: COLLE_MIN,
+      label: e.kind === "colle" ? [evTitle(e), e.who, e.room].filter(Boolean).join(" · ") : e.label, project: "School",
+    })),
+  ];
   useEffect(() => {
     if (!data || !gcal.on) return undefined;
     const t = setTimeout(async () => {
-      const r = await gcalReconcile(data.blocks);
+      const r = await gcalReconcile(gcalItems());
       setGcal((g) => ({ ...g, ok: r.ok, msg: r.ok ? "" : r.error === "reconnect" ? "Google session expired — reconnect to keep syncing." : r.error }));
     }, 1200);
     return () => clearTimeout(t);
-  }, [data?.blocks, gcal.on]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data?.blocks, gcal.on, schoolV]); // eslint-disable-line react-hooks/exhaustive-deps
   async function gcalConnect() {
     try {
       await gcalToken(true);
       try { localStorage.setItem(GCAL_ON_KEY, "1"); } catch { /* ignore */ }
       setGcal({ on: true, ok: true, msg: "" });
-      const r = await gcalReconcile(data.blocks, true);
+      const r = await gcalReconcile(gcalItems(), true);
       if (!r.ok) setGcal({ on: true, ok: false, msg: r.error });
     } catch (e) {
       setGcal((g) => ({ ...g, ok: false, msg: "Couldn't connect: " + (e.message || "cancelled") }));
