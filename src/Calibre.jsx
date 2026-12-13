@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { supabase } from "./supabase";
+import { GCAL_CLIENT_ID, ON_KEY as GCAL_ON_KEY, getToken as gcalToken, reconcile as gcalReconcile, disconnect as gcalDisconnect } from "./gcal";
 
 /* ============================================================
    CALIBRE — a productivity instrument built with watchmaking
@@ -1062,6 +1063,32 @@ function YearHeatmap({ habits }) {
 export default function Calibre() {
   const { data, save, session, syncState } = useStore();
   const anki = useAnki();
+  /* Google Calendar push-sync (Calibre → Google, per device; see gcal.js) */
+  const [gcal, setGcal] = useState(() => {
+    let on = false;
+    try { on = localStorage.getItem(GCAL_ON_KEY) === "1"; } catch { /* ignore */ }
+    return { on, ok: true, msg: "" };
+  });
+  useEffect(() => {
+    if (!data || !gcal.on) return undefined;
+    const t = setTimeout(async () => {
+      const r = await gcalReconcile(data.blocks);
+      setGcal((g) => ({ ...g, ok: r.ok, msg: r.ok ? "" : r.error === "reconnect" ? "Google session expired — reconnect to keep syncing." : r.error }));
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [data?.blocks, gcal.on]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function gcalConnect() {
+    try {
+      await gcalToken(true);
+      try { localStorage.setItem(GCAL_ON_KEY, "1"); } catch { /* ignore */ }
+      setGcal({ on: true, ok: true, msg: "" });
+      const r = await gcalReconcile(data.blocks, true);
+      if (!r.ok) setGcal({ on: true, ok: false, msg: r.error });
+    } catch (e) {
+      setGcal((g) => ({ ...g, ok: false, msg: "Couldn't connect: " + (e.message || "cancelled") }));
+    }
+  }
+  function gcalOff() { gcalDisconnect(); setGcal({ on: false, ok: true, msg: "" }); }
   const [tab, setTab] = useState("today");
   const [insightRange, setInsightRange] = useState(7);
   const [planFilter, setPlanFilter] = useState("all"); // all | colle | ds
@@ -3485,6 +3512,27 @@ export default function Calibre() {
                 <pre className="anki-cfg">{`"webCorsOriginList": ["http://localhost", "${typeof window !== "undefined" ? window.location.origin : ""}"]`}</pre>
                 <div className="setsub">3. Leave Anki open and use Chrome, Edge or Firefox. On the first connection, the browser may ask for permission to access your local network: accept.</div>
               </details>
+            </div>
+
+            <div className="panel">
+              <h3>Google Calendar</h3>
+              <div className="setsub" style={{ marginBottom: 10 }}>
+                Every block you add, move, rename or delete in the calendar is copied to your primary Google Calendar within a couple of seconds. One-way: Calibre → Google. Set up per device; it syncs while Calibre is open.
+              </div>
+              {!GCAL_CLIENT_ID ? (
+                <div className="setsub">Not configured: add <b className="mono">VITE_GOOGLE_CLIENT_ID</b> to the app's environment (see README).</div>
+              ) : (
+                <div className="setrow">
+                  <div>
+                    <div className="setlbl">{gcal.on ? (gcal.ok ? "Connected" : "Needs attention") : "Not connected"}</div>
+                    {gcal.msg && <div className="setsub" style={{ color: "var(--crimson)" }}>{gcal.msg}</div>}
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button className="quiet" style={{ marginTop: 0 }} onClick={gcalConnect}>{gcal.on ? "Reconnect" : "Connect Google"}</button>
+                    {gcal.on && <button className="laction del" onClick={gcalOff}>disconnect</button>}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="panel">

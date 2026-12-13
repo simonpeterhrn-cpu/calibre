@@ -34,3 +34,20 @@ Without keys — or without signing in — the app runs fully on localStorage.
 - Dates use the local timezone (Europe/Paris safe), not UTC.
 - "Load sample data" in the Regulator tab populates demo content;
   "Reset all data" clears everything.
+
+## Google Calendar sync (optional)
+
+Calendar blocks are pushed one-way (Calibre → Google) to your primary
+Google Calendar from the browser, a couple of seconds after each change.
+
+1. Google Cloud Console → new project → APIs & Services → enable **Google Calendar API**.
+2. OAuth consent screen: External, add your own Google account as a **test user**.
+3. Credentials → Create credentials → **OAuth client ID** → Web application.
+   Authorised JavaScript origins: your deployed URL and `http://localhost:5173`.
+4. Put the client id in `.env.local` (and in Vercel's environment variables):
+   `VITE_GOOGLE_CLIENT_ID=…apps.googleusercontent.com`
+5. Regulator → Google Calendar → **Connect Google** (once per device).
+
+Notes: only the `calendar.events` scope is requested. Access tokens last about
+an hour; if one lapses, Regulator shows "Reconnect". A block removed on a
+device that never synced it can't be deleted from Google by that device.
